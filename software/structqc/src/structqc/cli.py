@@ -44,7 +44,7 @@ def _analysis(args):
         reference_sequence=sequence, reference_id=reference_id, pae=read_json(args.pae),
         validation_report=read_validation_report(args.validation_report),
         model_index=args.model, chain=args.chain,
-        chemical_reference=args.chemical_reference,
+        chemical_reference=args.chemical_reference, per_chain=args.per_chain,
     )
 
 
@@ -59,6 +59,9 @@ def _add_inputs(parser):
     parser.add_argument("--require-external-validation", action="store_true")
     parser.add_argument("--model", type=int, default=0)
     parser.add_argument("--chain")
+    parser.add_argument("--per-chain", action="store_true",
+                        help="map the reference sequence to each protein chain separately "
+                             "(one residue map and coverage figure per chain); not with --chain")
 
 
 def main(argv=None) -> int:

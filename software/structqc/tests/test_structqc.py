@@ -98,3 +98,156 @@ def test_atom_order_does_not_change_residue_quality(tmp_path):
     right = analyze(reordered, provenance=provenance)
     assert left["chain_summaries"] == right["chain_summaries"]
     assert left["residues"] == right["residues"]
+
+
+# Multi-chain mapping, DNA/RNA residues and PAE size (2026-11-27), on synthetic
+# structures built at run time.
+import pytest  # noqa: E402
+from structqc.core import InputError, protein_chain_ids  # noqa: E402
+
+MC_SEQUENCE = "MKTAYI"
+MC_THREE = {"M": "MET", "K": "LYS", "T": "THR", "A": "ALA", "Y": "TYR", "I": "ILE"}
+
+
+def _mc_atom(serial, name, resname, chain, number, x, y, z, element, record="ATOM"):
+    label = f" {name:<3s}" if len(name) < 4 else name
+    return (f"{record:<6s}{serial:5d} {label:<4s} {resname:>3s} {chain}{number:4d}    "
+            f"{x:8.3f}{y:8.3f}{z:8.3f}  1.00 50.00          {element:>2s}")
+
+
+def _mc_peptide(chain, z, sequence=MC_SEQUENCE, first=1, serial=1):
+    """A straight, unbroken backbone: each C sits 1.7 A from the next residue's N."""
+    lines = []
+    for i, letter in enumerate(sequence):
+        x = 3.8 * i
+        for name, dx, dy, element in (("N", 0.0, 0.0, "N"), ("CA", 1.46, 0.0, "C"),
+                                      ("C", 2.4, 0.9, "C"), ("O", 2.4, 2.1, "O")):
+            lines.append(_mc_atom(serial, name, MC_THREE[letter], chain, first + i, x + dx, dy, z, element))
+            serial += 1
+    return lines, serial
+
+
+def _mc_nucleotides(chain, names, z, first=1, serial=1):
+    lines = []
+    for i, name in enumerate(names):
+        for atom, dx, element in (("P", 0.0, "P"), ("C1'", 2.0, "C")):
+            lines.append(_mc_atom(serial, atom, name, chain, first + i, 6.0 * i + dx, 5.0, z, element))
+            serial += 1
+    return lines, serial
+
+
+def _mc_write(tmp_path, name, *blocks):
+    text = []
+    for block in blocks:
+        text.extend(block)
+        text.append("TER")
+    path = tmp_path / name
+    path.write_text("\n".join(text + ["END"]) + "\n", encoding="utf-8")
+    return path
+
+
+def _mc_dimer(tmp_path):
+    a, serial = _mc_peptide("A", 0.0)
+    b, _ = _mc_peptide("B", 20.0, serial=serial)
+    return _mc_write(tmp_path, "dimer.pdb", a, b)
+
+
+def _mc_fasta(tmp_path):
+    path = tmp_path / "reference.fasta"
+    path.write_text(">synthetic\n" + MC_SEQUENCE + "\n", encoding="utf-8")
+    return path
+
+
+def test_default_multichain_run_warns_and_keeps_its_old_numbers(tmp_path):
+    document = analyze(_mc_dimer(tmp_path), reference_sequence=MC_SEQUENCE)
+    warning = [w for w in document["warnings"] if "concatenated chains (A, B)" in w]
+    assert len(warning) == 1 and "Re-run once per chain" in warning[0]
+    # The engine default is unchanged on purpose (adopted records depend on it): one
+    # reference laid across both chains still reads as complete coverage, while half of
+    # the residues have no reference position.
+    assert document["completeness"]["coverage_fraction"] == 1.0
+    assert any(row["sequence_index"] is None for row in document["residues"])
+    assert "chain_mode" not in document["coordinate"]
+    assert all("completeness" not in row for row in document["chain_summaries"])
+
+
+def test_per_chain_mode_gives_each_chain_its_own_map(tmp_path):
+    document = analyze(_mc_dimer(tmp_path), reference_sequence=MC_SEQUENCE, per_chain=True)
+    assert not any("concatenated" in w for w in document["warnings"])
+    assert document["coordinate"]["chain_mode"] == "per_chain"
+    assert document["completeness"]["state"] == "evaluated_per_chain"
+    assert document["completeness"]["protein_chains"] == ["A", "B"]
+    assert "coverage_fraction" not in document["completeness"]
+    for summary in document["chain_summaries"]:
+        assert summary["completeness"]["coverage_fraction"] == 1.0
+        assert summary["completeness"]["identity_fraction"] == 1.0
+        assert summary["completeness"]["mapped_residues"] == len(MC_SEQUENCE)
+    for chain in "AB":
+        positions = [row["sequence_index"] for row in document["residues"] if row["chain_id"] == chain]
+        assert positions == list(range(1, len(MC_SEQUENCE) + 1))
+
+
+def test_per_chain_without_reference_stays_unevaluated(tmp_path):
+    document = analyze(_mc_dimer(tmp_path), per_chain=True)
+    assert document["completeness"]["state"] == "unevaluated"
+    assert {row["completeness"]["state"] for row in document["chain_summaries"]} == {"unevaluated"}
+
+
+def test_cli_per_chain_records_the_mode_and_default_does_not(tmp_path):
+    structure, fasta = _mc_dimer(tmp_path), _mc_fasta(tmp_path)
+    common = ["run", "--structure", str(structure), "--reference-fasta", str(fasta)]
+    assert main(common + ["--per-chain", "--out", str(tmp_path / "per")]) == 1  # unknown provenance
+    assert main(common + ["--out", str(tmp_path / "default")]) == 1
+    per = json.loads((tmp_path / "per" / "RUN_MANIFEST.json").read_text(encoding="utf-8"))
+    default = json.loads((tmp_path / "default" / "RUN_MANIFEST.json").read_text(encoding="utf-8"))
+    assert per["parameters"]["per_chain"] is True
+    assert "per_chain" not in default["parameters"]
+
+
+def test_one_chain_and_per_chain_together_are_refused(tmp_path, capsys):
+    structure = _mc_dimer(tmp_path)
+    with pytest.raises(InputError, match="not both"):
+        analyze(structure, chain="A", per_chain=True)
+    assert main(["validate", "--structure", str(structure), "--chain", "A", "--per-chain"]) == 2
+    assert "not both" in capsys.readouterr().err
+
+
+def test_protein_chain_ids_ignore_nucleic_acid_chains_and_read_suffixless_copies(tmp_path):
+    protein, serial = _mc_peptide("A", 0.0)
+    dna, _ = _mc_nucleotides("B", ["DA", "DT", "DG"], 15.0, serial=serial)
+    structure = _mc_write(tmp_path, "complex.pdb", protein, dna)
+    assert protein_chain_ids(structure) == ["A"]
+    copy = tmp_path / "content-addressed-object"
+    copy.write_bytes(_mc_dimer(tmp_path).read_bytes())
+    assert protein_chain_ids(copy, file_name="dimer.pdb") == ["A", "B"]
+
+
+def test_dna_and_rna_residues_stay_out_of_the_protein_sequence(tmp_path):
+    protein, serial = _mc_peptide("A", 0.0)
+    rna_in_chain, serial = _mc_nucleotides("A", ["A", "U"], 0.0, first=50, serial=serial)
+    dna, _ = _mc_nucleotides("B", ["DA", "DT", "DG"], 15.0, serial=serial)
+    structure = _mc_write(tmp_path, "complex.pdb", protein + rna_in_chain, dna)
+    document = analyze(structure, reference_sequence=MC_SEQUENCE, chain="A")
+    summary = document["chain_summaries"][0]
+    assert summary["sequence"] == MC_SEQUENCE and summary["nonstandard_residues"] == 0
+    assert summary["nucleic_acid_residues"] == 2
+    assert document["completeness"]["coverage_fraction"] == 1.0
+    assert any("chain A: 2 DNA/RNA residue(s)" in w for w in document["warnings"])
+    with pytest.raises(InputError, match="no amino-acid residues"):
+        analyze(structure, chain="B")
+
+
+def test_protein_only_output_has_no_nucleic_acid_fields(tmp_path):
+    document = analyze(_mc_dimer(tmp_path), chain="A")
+    assert all("nucleic_acid_residues" not in row for row in document["chain_summaries"])
+    assert not any("DNA/RNA" in w for w in document["warnings"])
+
+
+def test_pae_must_match_the_selected_model_size(tmp_path):
+    protein, _ = _mc_peptide("A", 0.0)
+    structure = _mc_write(tmp_path, "model.pdb", protein)
+    size = len(MC_SEQUENCE)
+    good = analyze(structure, pae=[[1.0] * size for _ in range(size)])
+    assert good["pae"]["state"] == "evaluated" and good["pae"]["size"] == size
+    with pytest.raises(InputError, match=f"PAE is {size - 1} x {size - 1} but the selected model has {size}"):
+        analyze(structure, pae=[[1.0] * (size - 1) for _ in range(size - 1)])

@@ -234,7 +234,8 @@ class BiologicalCase:
                 raise ValueError("StructQC model identity mismatch")
             if binding["assembly_id"] != "asu":
                 raise ValueError("Deposited-coordinate StructQC cannot be relabeled as expanded assembly evidence")
-            summary = {**raw.get("completeness", {}), "chirality": raw.get("chirality", {"state": "unevaluated"})}
+            summary = {**raw.get("completeness", {}), "chirality": raw.get("chirality", {"state": "unevaluated"}),
+                       "warnings": list(raw.get("warnings", []))}
         elif engine == "assembly_context":
             if raw.get("assembly_sha256") != binding["coordinate_sha256"]:
                 raise ValueError("AssemblyContext coordinate identity mismatch")

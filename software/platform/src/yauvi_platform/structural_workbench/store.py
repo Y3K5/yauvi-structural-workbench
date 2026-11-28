@@ -143,6 +143,8 @@ def _base_analysis_definitions() -> list[dict[str, Any]]:
             "parameters": [
                 {"name": "model", "label": "Model index", "type": "integer", "default": 0, "advanced": True},
                 {"name": "chain", "label": "Chain", "type": "text", "default": "", "advanced": True},
+                {"name": "per_chain", "label": "Per-chain mapping (one reference map per protein chain)", "type": "select",
+                 "default": "no", "choices": ["no", "yes"], "advanced": True},
             ],
         },
         {
@@ -1205,6 +1207,27 @@ class StructuralAnalysisStore:
                 category = "identity_mapping" if spec["name"] in {"chain", "subject_chain", "accession", "organism"} else "scientific_evidence"
                 checks.append({"name": f"parameter:{spec['name']}", "category": category, "ok": value not in (None, ""),
                                "detail": "recorded" if value not in (None, "") else "required parameter is missing"})
+        if manifest["analysis_type"] == "structure_qc" and inputs.get("structure") and inputs.get("reference_fasta"):
+            # One reference laid across several chains end to end still reads as complete
+            # coverage, so the Workbench asks for a chain or per-chain mapping instead.
+            qc_chain = str(parameters.get("chain", "") or "").strip()
+            qc_per_chain = parameters.get("per_chain", "no") == "yes"
+            if qc_chain and qc_per_chain:
+                checks.append({"name": "identity_mapping:structqc_chain_choice", "category": "identity_mapping", "ok": False,
+                               "detail": "Choose either one chain or per-chain mapping, not both."})
+            elif not qc_chain and not qc_per_chain:
+                try:
+                    from structqc.core import protein_chain_ids
+                    qc_chains = protein_chain_ids(self._one(inputs, "structure"), model_index=int(parameters.get("model", 0) or 0),
+                                                  file_name=str(inputs["structure"][0].get("file_name", "")))
+                    ok = len(qc_chains) <= 1
+                    detail = (f"{len(qc_chains)} protein chain(s); the reference is not spread across chains" if ok else
+                              f"This structure has {len(qc_chains)} protein chains ({', '.join(qc_chains)}). Choose a chain, or set "
+                              "per-chain mapping to yes, before running StructQC with a reference sequence. Without a choice the "
+                              "reference would be laid across all chains end to end and coverage would read as complete.")
+                except (ImportError, OSError, ValueError, RuntimeError) as exc:
+                    ok, detail = False, f"Protein chains could not be counted ({exc}); choose a chain or per-chain mapping."
+                checks.append({"name": "identity_mapping:structqc_chain_choice", "category": "identity_mapping", "ok": ok, "detail": detail})
         readiness = next(item for item in tool_readiness(self.workspace) if item["analysis_type"] == manifest["analysis_type"])
         checks.append({"name": "runtime:registered_tool", "category": "runtimes", "ok": readiness["state"] != "blocked_missing_runtime",
                        "detail": readiness["state"]})
@@ -1436,6 +1459,8 @@ class StructuralAnalysisStore:
             command.extend(("--model", str(params["model"])))
         if params.get("chain"):
             command.extend(("--chain", str(params["chain"])))
+        if manifest["analysis_type"] == "structure_qc" and params.get("per_chain") == "yes":
+            command.append("--per-chain")
         return output / "STRUCTURE_EVIDENCE.json", self._execute(command, cwd=self.source_root, log_path=run_dir / "logs" / "structqc.log",
                                                                   cancel_event=cancel_event, on_process=on_process)
 

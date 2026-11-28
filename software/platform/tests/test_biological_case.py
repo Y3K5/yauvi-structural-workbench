@@ -273,3 +273,18 @@ def test_graph_adapter_verifies_atoms_and_rejects_other_frames(case_dir):
     run=json.loads((case_dir/'graph-run.json').read_text());run['output_sha256']=changed;dump(case_dir/'graph-run.json',run)
     edit(case_dir,lambda d:next(s for s in d['sources'] if s['id']=='graph-run').update(sha256=digest((case_dir/'graph-run.json').read_bytes())))
     with pytest.raises(ValueError,match='identities or coordinates'):BiologicalCase(case_dir)
+
+
+def test_structqc_summary_keeps_the_engine_warnings(case_dir):
+    # The multi-chain warning used to be dropped here, so a reader saw only coverage 1.0.
+    b=binding(case_dir)
+    warning='reference mapped across 2 concatenated chains (A, B) because no --chain was selected'
+    row=source(case_dir,'structqc',{'coordinate':{'sha256':b['coordinate_sha256'],'selected_model':0},
+        'input_sha256':{'structure':b['coordinate_sha256']},
+        'completeness':{'state':'evaluated','coverage_fraction':1.0},'warnings':[warning]})
+    source(case_dir,'qc-run',{'binding':b,'output_sha256':row['sha256'],'method':'structqc.analyze',
+        'method_source_sha256':'a'*64})
+    edit(case_dir,lambda d:d['evidence'].append({'id':'qc','engine':'structqc','source_id':'structqc',
+        'run_source_id':'qc-run','binding':b}))
+    summary=BiologicalCase(case_dir).view('structure','1','asu')['evidence'][0]['summary']
+    assert summary['warnings']==[warning] and summary['coverage_fraction']==1.0

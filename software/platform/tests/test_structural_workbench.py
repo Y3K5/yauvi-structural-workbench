@@ -767,3 +767,87 @@ def test_pose_evidence_store_clusters_a_hand_built_pair(tmp_path):
     assert (output / "POSE_CONTACTS.tsv").is_file()
     assert "buried_sasa" in report["missing_evidence"]
     assert "geometry proxies" in document["limitations"][1]
+
+
+# StructQC with several chains: the Workbench must not lay one reference across all of them
+# by default (package 03, 2026-11-27). Synthetic structures are written at run time.
+QC_CHAIN_CHECK = "identity_mapping:structqc_chain_choice"
+
+
+def _qc_chain_residues(chain, z, serial):
+    lines = []
+    for i, resname in enumerate(("MET", "LYS", "THR", "ALA")):
+        for name, dx, dy, element in (("N", 0.0, 0.0, "N"), ("CA", 1.46, 0.0, "C"), ("C", 2.4, 0.9, "C"), ("O", 2.4, 2.1, "O")):
+            lines.append(f"ATOM  {serial:5d}  {name:<3s} {resname} {chain}{i + 1:4d}    "
+                         f"{3.8 * i + dx:8.3f}{dy:8.3f}{z:8.3f}  1.00 50.00           {element}")
+            serial += 1
+    return lines + ["TER"], serial
+
+
+def _qc_chain_structure(tmp_path, chains):
+    lines, serial = [], 1
+    for index, chain in enumerate(chains):
+        block, serial = _qc_chain_residues(chain, 20.0 * index, serial)
+        lines.extend(block)
+    path = tmp_path / f"{''.join(chains)}.pdb"
+    path.write_text("\n".join(lines + ["END"]) + "\n", encoding="utf-8")
+    return path
+
+
+def _qc_chain_case(tmp_path, chains, *, reference=True, parameters=None):
+    store = StructuralAnalysisStore(tmp_path)
+    store.create("qc", analysis_type="structure_qc", question="Are the coordinates inspectable?", subject_id="SYN")
+    store.add_file("qc", role="structure", path=_qc_chain_structure(tmp_path, chains))
+    if reference:
+        fasta = tmp_path / "reference.fasta"
+        fasta.write_text(">synthetic\nMKTA\n", encoding="utf-8")
+        store.add_file("qc", role="reference_fasta", path=fasta)
+    if parameters:
+        store.update_parameters("qc", parameters)
+    return store
+
+
+def _qc_chain_check(store):
+    record = store.preflight("qc")
+    return record, {row["name"]: row for row in record["checks"]}.get(QC_CHAIN_CHECK)
+
+
+def test_structure_qc_offers_per_chain_mapping_as_an_advanced_choice():
+    definition = next(d for d in analysis_definitions() if d["analysis_type"] == "structure_qc")
+    per_chain = next(p for p in definition["parameters"] if p["name"] == "per_chain")
+    assert per_chain["default"] == "no" and per_chain["choices"] == ["no", "yes"] and per_chain["advanced"]
+
+
+def test_two_chains_with_a_reference_and_no_choice_is_refused(tmp_path):
+    record, check = _qc_chain_check(_qc_chain_case(tmp_path, "AB"))
+    assert record["valid"] is False and check["ok"] is False
+    assert check["detail"].startswith("This structure has 2 protein chains (A, B). Choose a chain, or set "
+                                      "per-chain mapping to yes, before running StructQC with a reference sequence.")
+
+
+def test_choosing_a_chain_or_per_chain_mapping_clears_the_refusal(tmp_path):
+    for index, parameters in enumerate(({"chain": "A"}, {"per_chain": "yes"})):
+        record, check = _qc_chain_check(_qc_chain_case(tmp_path / str(index), "AB", parameters=parameters))
+        assert check is None and record["valid"], record["checks"]
+
+
+def test_a_chain_and_per_chain_mapping_together_are_refused(tmp_path):
+    record, check = _qc_chain_check(_qc_chain_case(tmp_path, "AB", parameters={"chain": "A", "per_chain": "yes"}))
+    assert record["valid"] is False and check["ok"] is False
+    assert "not both" in check["detail"]
+
+
+def test_one_chain_or_no_reference_is_not_blocked(tmp_path):
+    record, check = _qc_chain_check(_qc_chain_case(tmp_path / "one", "A"))
+    assert record["valid"] and check["ok"] and check["detail"].startswith("1 protein chain(s)")
+    record, check = _qc_chain_check(_qc_chain_case(tmp_path / "noref", "AB", reference=False))
+    assert record["valid"] and check is None
+
+
+def test_per_chain_mapping_reaches_structqc(tmp_path):
+    store = _qc_chain_case(tmp_path, "AB", parameters={"per_chain": "yes"})
+    run = store.run("qc")
+    evidence = tmp_path / "structural_analyses" / "cases" / "qc" / "runs" / run["run_id"] / "outputs" / "structqc" / "STRUCTURE_EVIDENCE.json"
+    document = json.loads(evidence.read_text(encoding="utf-8"))
+    assert document["coordinate"]["chain_mode"] == "per_chain"
+    assert [row["completeness"]["coverage_fraction"] for row in document["chain_summaries"]] == [1.0, 1.0]
