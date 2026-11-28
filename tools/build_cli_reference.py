@@ -20,7 +20,7 @@ CLIS: list[tuple[str, str, list[str]]] = [
     ("yauvi", "Structural analysis case store: create, add inputs, validate, run, export.",
      ["workbench open", "workbench serve", "example", "analysis types", "analysis inputs", "analysis create", "analysis add", "analysis parameters", "analysis validate", "analysis run", "analysis export", "evidence review", "evidence bundle", "evidence replay"]),
     ("structqc", "Coordinate trust: completeness, provenance class, imported validation.",
-     ["describe", "validate", "fetch", "run"]),
+     ["describe", "validate", "fetch", "run", "profile"]),
     ("memorient", "Membrane orientation, receptor placement, local exploration and reviewed preparation.",
      ["contexts", "describe", "orient", "run", "validate", "fetch", "surface", "viewer",
       "place-pdb", "lipid-plan", "build-ecoli-om", "md-prepare", "result-bundle", "domain-orient"]),
