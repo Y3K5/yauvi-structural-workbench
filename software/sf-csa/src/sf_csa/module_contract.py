@@ -51,8 +51,11 @@ def describe() -> dict[str, Any]:
         "limitations": [
             "Structural and sequence similarity are reported separately and must not be "
             "merged into a single similarity claim.",
-            "Query structures are exact predicted monomers, not experimental assemblies "
-            "or active poses. Proteins without a local structure are emitted as "
+            "Each query structure is compared as one chain: a query file holding more "
+            "than one chain is refused, because Foldseek would search all of them. The "
+            "release records the declared structure class (an exact predicted monomer "
+            "unless the campaign says otherwise), not an experimental assembly or active "
+            "pose. Proteins without a local structure are emitted as "
             "candidate_missing_structure, never as structural negatives.",
             "Structural-category thresholds are set in the database manifest, so two "
             "releases built against different manifests are not comparable on category "
@@ -60,9 +63,10 @@ def describe() -> dict[str, Any]:
             "The interpretation vocabulary is closed. A hit that does not fit one of the "
             "six labels is unresolved_or_conflicted, not a new category.",
             "Mechanism families, contested groups and divergence sets are manifest "
-            "entries. Their default values are periodontal-pathogen biology; a campaign "
-            "against other organisms that does not override them is using the wrong "
-            "table, and the release records which table it used.",
+            "entries, and every database manifest must declare all three (an empty list "
+            "means none): run and build-manifests refuse one that omits any. The built-in "
+            "tables are periodontal-pathogen biology and are used only by Python code "
+            "that calls classify_hit or classify_title without passing tables.",
             "The module verifies and records an existing release. It does not launch a "
             "structure sweep implicitly; with no release present it blocks.",
         ],
@@ -113,14 +117,18 @@ def validate_manifests(queries: str | Path, databases: str | Path) -> list[tuple
                 (f"databases:{key}", key in database_manifest,
                  "present" if key in database_manifest else "missing from the database manifest")
             )
-        # A campaign that has not overridden the default tables is using
-        # periodontal-pathogen biology. That is legitimate for that campaign and
-        # wrong for any other, so it is surfaced rather than assumed.
-        for key in ("mechanism_families", "contested_groups", "divergence_sets"):
+        # The mechanism tables are campaign biology and are never inherited from
+        # the built-in periodontal-pathogen values: `run` refuses a manifest that
+        # omits any of them, so validate fails it too. `[]` is a declaration.
+        from .core import REQUIRED_MANIFEST_TABLES
+
+        for key in REQUIRED_MANIFEST_TABLES:
+            declared = isinstance(database_manifest.get(key), list)
             checks.append(
-                (f"databases:{key}", True,
-                 "declared in the manifest" if key in database_manifest
-                 else "not declared — the built-in periodontal-pathogen default will be used")
+                (f"databases:{key}", declared,
+                 "declared in the manifest" if declared
+                 else "not declared — `sf-csa run` refuses this manifest; declare it "
+                      "(an empty list means none)")
             )
 
     return checks

@@ -191,6 +191,17 @@ def build_database_manifest(
     database = dict(spec.get("database") or {})
     if not database:
         raise SpecError("campaign spec declares no `database` block")
+    # The three mechanism tables are campaign biology. The builder used to fill
+    # an omitted one in from the built-in periodontal-pathogen tables, so a
+    # campaign that forgot one silently ran another campaign's biology. A spec
+    # now declares each (an empty list means none); `core.run_pipeline` refuses
+    # the same omission in a hand-written manifest.
+    undeclared = core.undeclared_tables(database)
+    if undeclared:
+        raise SpecError(
+            f"campaign spec `database` block does not declare: {', '.join(undeclared)}. "
+            "Declare each as a list (an empty list means none); no built-in table is used."
+        )
 
     pdb_relative = database.get("pdb_database")
     if not pdb_relative:
@@ -225,12 +236,10 @@ def build_database_manifest(
     # one still wins — a release built against a different vocabulary must say so.
     manifest.setdefault("classification_vocabulary", list(core.CLASSIFICATION_VOCABULARY))
 
-    # These tables were literals in core.py. They live in the manifest so that a
-    # campaign against other organisms is a manifest change, and so `verify`
-    # audits a release against something the release did not write itself.
-    manifest.setdefault("mechanism_families", core.DEFAULT_MECHANISM_FAMILIES)
-    manifest.setdefault("contested_groups", core.DEFAULT_CONTESTED_GROUPS)
-    manifest.setdefault("divergence_sets", core.DEFAULT_DIVERGENCE_SETS)
+    # The mechanism tables were literals in core.py. They live in the manifest,
+    # copied by value from the spec (checked above), so that a campaign against
+    # other organisms is a manifest change, and so `verify` audits a release
+    # against something the release did not write itself.
 
     expectations = dict(manifest.get("release_expectations") or {})
     expectations["query_count"] = query_count

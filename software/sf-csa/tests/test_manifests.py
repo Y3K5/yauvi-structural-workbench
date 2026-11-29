@@ -144,12 +144,42 @@ def test_a_spec_without_a_database_block_is_an_error(campaign, spec_document):
 # --- what the manifest carries -------------------------------------------
 
 
-def test_the_campaign_tables_are_written_into_the_manifest(campaign, tmp_path):
-    """The rules that used to be literals in core.py must be recorded per release."""
+def test_the_campaign_tables_are_written_into_the_manifest(campaign, tmp_path, spec_document):
+    """The rules that used to be literals in core.py must be recorded per release,
+    by value, exactly as the spec declared them."""
     _, database_path = build(campaign, tmp_path / "out")
     document = json.loads(database_path.read_text(encoding="utf-8"))
     for key in ("mechanism_families", "contested_groups", "divergence_sets"):
         assert document[key], f"{key} is not recorded in the database manifest"
+        assert document[key] == spec_document["database"][key], key
+
+
+@pytest.mark.parametrize("table", ["mechanism_families", "contested_groups", "divergence_sets"])
+def test_a_spec_that_omits_a_mechanism_table_is_refused(campaign, spec_document, table):
+    """The builder used to fill an omitted table in from built-in biology."""
+    del spec_document["database"][table]
+    write_spec(campaign, spec_document)
+    spec, root = load_spec(campaign)
+    with pytest.raises(SpecError, match=table):
+        build_database_manifest(spec, root, query_count=1)
+
+
+def test_an_empty_table_is_recorded_as_declared(campaign, tmp_path, spec_document):
+    spec_document["database"]["contested_groups"] = []
+    write_spec(campaign, spec_document)
+    _, database_path = build(campaign, tmp_path / "out")
+    assert json.loads(database_path.read_text(encoding="utf-8"))["contested_groups"] == []
+
+
+def test_no_built_in_group_reaches_a_built_manifest(campaign, tmp_path):
+    from sf_csa import core
+
+    built_in = {f["group"] for f in core.DEFAULT_MECHANISM_FAMILIES}
+    built_in |= {c["group"] for c in core.DEFAULT_CONTESTED_GROUPS}
+    built_in |= {g for d in core.DEFAULT_DIVERGENCE_SETS for g in d["groups"]}
+    _, database_path = build(campaign, tmp_path / "out")
+    text = database_path.read_text(encoding="utf-8")
+    assert not [group for group in built_in if group in text]
 
 
 def test_a_spec_may_override_the_default_tables(campaign, tmp_path, spec_document):
