@@ -31,6 +31,10 @@ class RefusedError(RuntimeError):
 
 CONTACT_CUTOFF_A = 4.0
 
+# A copy made by symmetry keeps every distance within a chain; coordinate
+# rounding moves one by far less than this. Another conformer moves some by more.
+RIGID_COPY_TOLERANCE_A = 0.1
+
 
 def sha256(path: str | Path) -> str:
     h = hashlib.sha256()
@@ -315,6 +319,79 @@ def _bridging(hetatms: list[dict], polymer: list[dict], cutoff: float) -> set[tu
     return {k for k, chains in touched.items() if len(chains) > 1}
 
 
+def _models_are_conformers(atoms: list[dict]) -> bool:
+    """Do the models hold different shapes of one molecule?
+
+    A biological assembly repeats one set of coordinates, moved by symmetry, so
+    the distances inside a chain are the same in every copy. An NMR ensemble, or
+    any other set of conformers, does not keep them. Each chain is compared with
+    the first model that holds it, using polymer (ATOM) records only. Models
+    that share fewer than half of a chain's atoms are not compared.
+    """
+    chains: dict[tuple, dict] = defaultdict(dict)
+    for a in atoms:
+        if a["record"] == "ATOM":
+            atom_id = (a["resseq"], a["icode"], a["resname"], a["name"], a["altloc"])
+            chains[(a["model"], a["chain"])][atom_id] = (a["x"], a["y"], a["z"])
+
+    first: dict[str, dict] = {}
+    for (_, chain), here in chains.items():
+        reference = first.setdefault(chain, here)
+        if reference is here:
+            continue
+        shared = [k for k in reference if k in here]
+        if not shared or 2 * len(shared) < min(len(reference), len(here)):
+            continue
+        anchors = (shared[0], shared[len(shared) // 2], shared[-1])
+        for k in shared:
+            for anchor in anchors:
+                before = math.dist(reference[k], reference[anchor])
+                after = math.dist(here[k], here[anchor])
+                if abs(before - after) > RIGID_COPY_TOLERANCE_A:
+                    return True
+    return False
+
+
+def _model_choice(atoms: list[dict], policy: dict, fmt: str) -> tuple[list[dict], list[str]]:
+    """Apply the model rule. Returns (atoms of the models in use, warnings).
+
+    Flattening turns each model into an extra chain, which is right for a
+    biological assembly and wrong for an ensemble, so an ensemble needs the
+    policy to say which models it wants.
+    """
+    models = sorted({a["model"] for a in atoms})
+    choice = policy.get("model")
+    listed = ", ".join(str(m) for m in models[:20]) + (", ..." if len(models) > 20 else "")
+
+    if isinstance(choice, int):
+        if choice not in models:
+            raise InputError(f"model {choice} is not in the file; models present: {listed}")
+        warnings = ([f"model {choice} of {len(models)} was kept; the other models "
+                     f"were removed"] if len(models) > 1 else [])
+        return [a for a in atoms if a["model"] == choice], warnings
+
+    if len(models) < 2 or not _models_are_conformers(atoms):
+        return atoms, []
+
+    what = (f"the {len(models)} models in this file are different shapes of the same "
+            f"molecule (an NMR-style ensemble), not copies in a biological assembly")
+    pick = f'Choose one with a policy file holding {{"model": {models[0]}}}'
+    if not policy["flatten_models"]:
+        # mmCIF keeps a model number on every row, so the ensemble stays one.
+        if fmt == "mmcif":
+            return atoms, []
+        raise InputError(
+            f"{what}. PDB output cannot hold them apart without relabelling, so "
+            f"they would merge into one model. {pick}.")
+    if choice != "all":
+        raise InputError(
+            f"{what}, so they are not turned into extra chains. {pick}, or ask for "
+            f'every model as a separate chain with {{"model": "all"}}.')
+    return atoms, [f"{len(models)} models hold different shapes of the same molecule and "
+                   f"were written as separate chains because the policy asked for all "
+                   f"of them; they are not extra copies"]
+
+
 # ----------------------------------------------------------------- policy
 def default_policy() -> dict[str, Any]:
     return {
@@ -339,6 +416,14 @@ def validate_policy(policy: dict) -> dict:
                          f"known: {sorted(CLASSES)}")
     if p["altloc"] and len(str(p["altloc"])) != 1:
         raise InputError("altloc must be a single character")
+    # `model` is opt-in and absent from the default, so the recorded policy of a
+    # run that does not use it is unchanged.
+    if "model" in p:
+        choice = p["model"]
+        if choice is None:
+            del p["model"]
+        elif choice != "all" and (isinstance(choice, bool) or not isinstance(choice, int)):
+            raise InputError('model must be a model number or "all"')
     return p
 
 
@@ -347,9 +432,11 @@ def prepare(structure: str | Path, policy: dict | None = None) -> dict[str, Any]
     p = validate_policy(policy or {})
     atoms, header, layout = _read_any(structure)
     parent = sha256(structure)
+    in_use, model_warnings = _model_choice(atoms, p, layout["format"])
+    chosen = p.get("model")
 
-    polymer = [a for a in atoms if a["record"] == "ATOM"]
-    het = [a for a in atoms if a["record"] == "HETATM"]
+    polymer = [a for a in in_use if a["record"] == "ATOM"]
+    het = [a for a in in_use if a["record"] == "HETATM"]
 
     contacting = (_contacts_polymer(het, polymer, p["contact_cutoff_A"])
                   if p["keep_contacting"] else set())
@@ -359,13 +446,15 @@ def prepare(structure: str | Path, policy: dict | None = None) -> dict[str, Any]
     drop_names = {n.upper() for n in p["drop"]}
     drop_classes = set(p["drop_classes"])
 
-    kept, removed, refusals, warnings = [], [], [], []
+    kept, removed, refusals, warnings = [], [], [], list(model_warnings)
     for a in atoms:
         key = (a["model"], a["chain"], a["resname"], a["resseq"], a["icode"])
         cls = classify(a["resname"]) if a["record"] == "HETATM" else "polymer"
         reason = None
 
-        if p["chains"] and a["chain"] not in p["chains"]:
+        if isinstance(chosen, int) and a["model"] != chosen:
+            reason = f"model {a['model']} not selected (kept model {chosen})"
+        elif p["chains"] and a["chain"] not in p["chains"]:
             reason = "chain not selected"
         elif p["altloc"] and a["altloc"] and a["altloc"].upper() != p["altloc"].upper():
             reason = f"altloc {a['altloc']} (kept {p['altloc']})"
@@ -403,7 +492,7 @@ def prepare(structure: str | Path, policy: dict | None = None) -> dict[str, Any]
             {**a, "removed_because": reason} if reason else a)
 
     if p["altloc"]:
-        alts = {a["altloc"] for a in atoms if a["altloc"]}
+        alts = {a["altloc"] for a in in_use if a["altloc"]}
         for other in sorted(alts - {p["altloc"].upper()}):
             warnings.append(f"alternate location {other} existed and was discarded")
 

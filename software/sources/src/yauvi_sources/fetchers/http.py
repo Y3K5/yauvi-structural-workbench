@@ -85,6 +85,7 @@ class FetchOutcome:
     origin: str = ""
     version: str = ""
     reason: str = ""
+    note: str = ""      # set when the payload arrived but is less than it looks
 
 
 def _requests():
@@ -257,6 +258,10 @@ def fetch_alphafold_model(accession: str, *, timeout=DEFAULT_TIMEOUT) -> FetchOu
     The static `AF-<acc>-F1-model_v4.pdb` path is not stable — model versions
     advance — so the download URL is resolved from the prediction API, exactly as
     `bridge/fetch.py` does.
+
+    The model is compared with the length of the UniProt sequence. One that does
+    not cover it is still returned, with `fragment` in its file name and the
+    reason in `note`.
     """
     record, reason = _alphafold_record(accession, timeout=timeout)
     if record is None:
@@ -271,12 +276,14 @@ def fetch_alphafold_model(accession: str, *, timeout=DEFAULT_TIMEOUT) -> FetchOu
     payload = model.content
     if not payload.startswith((b"HEADER", b"ATOM", b"CRYST", b"REMARK", b"TITLE", b"data_")):
         return FetchOutcome(ok=False, reason="not_a_structure")
+    stem, note = _alphafold_coverage(accession, record, _pdb_residue_count(payload), timeout=timeout)
     return FetchOutcome(
         ok=True,
         payload=payload,
-        filename=f"AF-{accession}-F1.pdb",
+        filename=f"{stem}.pdb",
         origin=url,
         version=str(record.get("latestVersion", "")),
+        note=note,
     )
 
 
@@ -368,7 +375,81 @@ def _alphafold_record(accession: str, *, timeout=DEFAULT_TIMEOUT) -> tuple[Mappi
         return None, "bad_api_json"
     if not entries or not isinstance(entries, list) or not isinstance(entries[0], Mapping):
         return None, "no_model"
-    return entries[0], ""
+    # The API can list several models (isoforms, fragments). Take the first one
+    # for the accession that was asked for, not whichever happens to be first.
+    records = [entry for entry in entries if isinstance(entry, Mapping)]
+    matching = [r for r in records if str(r.get("uniprotAccession") or identifier).upper() == identifier]
+    chosen = dict((matching or records)[0])
+    chosen["_models_listed"] = len(matching or records)
+    return chosen, ""
+
+
+def _record_position(record: Mapping[str, Any], *keys: str) -> int | None:
+    for key in keys:
+        value = record.get(key)
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            return value
+    return None
+
+
+def _pdb_residue_count(payload: bytes) -> int | None:
+    """Residues with ATOM records in a PDB payload; None for any other format."""
+    if payload.startswith(b"data_"):  # mmCIF rows also start with ATOM, but not in columns
+        return None
+    residues = {line[21:27] for line in payload.splitlines() if line.startswith(b"ATOM")}
+    return len(residues) or None
+
+
+def _alphafold_coverage(accession: str, record: Mapping[str, Any], model_length: int | None,
+                        *, timeout=DEFAULT_TIMEOUT) -> tuple[str, str]:
+    """Name an AlphaFold file and say whether it covers the requested protein.
+
+    Returns (file name without suffix, note). The note is empty only when the
+    model was counted and matches the length UniProt gives for the accession.
+    """
+    identifier = str(accession).strip().upper()
+    entity = str(record.get("modelEntityId") or record.get("entryId") or "")
+    numbered = re.fullmatch(rf"AF-{re.escape(identifier)}-F([0-9]+)", entity)
+    number = numbered.group(1) if numbered else "1"
+    start = _record_position(record, "sequenceStart", "uniprotStart")
+    end = _record_position(record, "sequenceEnd", "uniprotEnd")
+    covered = model_length
+    if covered is None and start and end and end >= start:
+        covered = end - start + 1
+
+    sequence = fetch_uniprot_sequence(identifier, timeout=timeout)
+    length = None
+    if sequence.ok:
+        body = sequence.payload.decode("ascii", "replace").strip().splitlines()[1:]
+        length = len("".join(line.strip() for line in body)) or None
+
+    fragment = bool(start and start > 1) or bool(length and covered and covered < length)
+    said = []
+    listed = str(record.get("uniprotAccession") or identifier).upper()
+    if listed != identifier:
+        said.append(f"the provider's record is for UniProt {listed}, not the requested {identifier}")
+    if fragment:
+        held = f"{covered} residues" if covered else "part"
+        of = f" of the {length}" if length else ""
+        where = f", positions {start}-{end}" if start and end else ""
+        said.append(f"fragment: this model holds {held}{of} of UniProt {identifier}{where}")
+        if record.get("_models_listed", 1) > 1:
+            said.append(f"the provider lists {record['_models_listed']} models and only this one was fetched")
+    elif length and covered and covered > length:
+        said.append(f"this model holds {covered} residues but UniProt {identifier} has {length}, "
+                    f"so it was built on a different sequence")
+    if length is None:
+        reason = sequence.reason or "empty_sequence"
+        said.append(f"whether this model covers the whole of {identifier} was not checked: "
+                    f"the UniProt sequence was not retrieved ({reason})")
+    elif covered is None:
+        said.append(f"whether this model covers the whole of {identifier} was not checked: "
+                    f"its length could not be read")
+
+    suffix = ""
+    if fragment:
+        suffix = f"-fragment-{start}-{end}" if start and end else "-fragment"
+    return f"AF-{accession}-F{number}{suffix}", "; ".join(said)
 
 
 def fetch_alphafold_pae(value: str, *, timeout=DEFAULT_TIMEOUT) -> FetchOutcome:
@@ -388,8 +469,12 @@ def fetch_alphafold_pae(value: str, *, timeout=DEFAULT_TIMEOUT) -> FetchOutcome:
     if not isinstance(value_json, (list, dict)):
         return FetchOutcome(ok=False, reason="not_pae_json")
     identifier = str(value).strip().upper()
-    return FetchOutcome(True, response.content, f"AF-{identifier}-F1-pae.json", response.url,
-                        str(record.get("latestVersion", "")))
+    block = value_json[0] if isinstance(value_json, list) and value_json else value_json
+    matrix = block.get("predicted_aligned_error") if isinstance(block, Mapping) else None
+    stem, note = _alphafold_coverage(identifier, record, len(matrix) if isinstance(matrix, list) and matrix else None,
+                                     timeout=timeout)
+    return FetchOutcome(True, response.content, f"{stem}-pae.json", response.url,
+                        str(record.get("latestVersion", "")), note=note)
 
 
 def fetch_structural_artifact(artifact_type: str, identifier: str, *, timeout=DEFAULT_TIMEOUT) -> FetchOutcome:

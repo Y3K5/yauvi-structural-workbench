@@ -40,8 +40,41 @@ tell you which.
 structprep run --structure in.pdb --out p/ --keep ZN --drop GOL --chains A
 ```
 
+## Files with more than one model
+
+A **biological assembly** repeats one set of coordinates in several `MODEL`
+copies. Those are flattened into separate chains, as above.
+
+An **ensemble** (NMR, or any other set of conformers) holds different shapes of
+the same molecule. Turning those into extra chains would invent copies that do
+not exist, so `structprep` refuses (exit 2) and writes nothing until the policy
+says what is wanted:
+
+```bash
+echo '{"model": 1}' > policy.json
+structprep run --structure ensemble.pdb --policy policy.json --out prepared/
+```
+
+| policy | result |
+|---|---|
+| `{"model": 1}` | only that model is kept; the others are listed in `REMOVED.tsv` |
+| `{"model": "all"}` | every model becomes its own chain, with a warning |
+| neither | refused |
+
+`--no-flatten` on an mmCIF ensemble is still accepted without a model choice,
+because mmCIF keeps a model number on every atom. On a PDB ensemble it is
+refused: the output has no `MODEL` records, so the models would merge.
+
+How the two are told apart: in an assembly every distance within a chain is the
+same in each copy; in an ensemble it is not (more than 0.1 Å somewhere). The
+test reads polymer `ATOM` records only. It does not use the experimental-method
+line, so it also works on files that lack one. It cannot tell apart models that
+are rigidly moved copies of one another but are meant as alternatives (docking
+poses of a rigid molecule, for example); those are flattened.
+
 ## What it refuses
 
+- **An ensemble without a model choice** (above).
 - **Removing a classed component that touches the polymer** within 4 Å. Glycerol
   sitting in a pocket may be occupying a real site. Name it in `--drop` to
   override. Solvent is exempt — nearly every crystal water contacts protein, so

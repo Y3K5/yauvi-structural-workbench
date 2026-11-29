@@ -101,6 +101,26 @@ These commands are meant to be run from scripts.
 | 1 | a required source is absent, or verification failed |
 | 2 | usage or configuration error |
 
+## AlphaFold models that do not cover the protein
+
+A predicted model can hold only part of the protein that was asked for. After
+resolving a model or its PAE file, the fetcher counts what it holds, asks UniProt
+for the length of the requested accession, and:
+
+| case | file name | note |
+|---|---|---|
+| counted and matches the UniProt length | `AF-<acc>-F1.pdb`, as before | none |
+| holds less, or starts after residue 1 | `AF-<acc>-F<n>-fragment-<start>-<end>.pdb` | says it is a fragment |
+| holds more than the UniProt sequence | unchanged | says it was built on a different sequence |
+| UniProt length not retrieved | unchanged unless the record starts after residue 1 | says it was not checked |
+
+PAE files are named the same way, ending `-pae.json`. `yauvi-fetch get` prints
+the note and records it in `MANIFEST.json`. When the API lists several models,
+the first one for the requested accession is taken; fragments are not joined or
+fetched together. The check compares lengths and positions, not the letters of
+the sequence. One AlphaFold fetch therefore also makes one request to
+`rest.uniprot.org` with the same accession.
+
 ## Offline behaviour
 
 `get` probes for a route before attempting anything, with a bound enforced from
