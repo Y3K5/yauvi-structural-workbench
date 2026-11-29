@@ -1,3 +1,22 @@
+## 2026-11-27 — per-chain mapping, DNA/RNA residues and PAE size
+
+- New opt-in `--per-chain` (and `analyze(per_chain=True)`): the reference is aligned to each
+  protein chain separately, so each chain gets its own residue map and coverage figure
+  (`chain_summaries[].completeness`; top-level `completeness.state` is
+  `evaluated_per_chain`; `RUN_MANIFEST.json` records `per_chain: true`). Refused together
+  with `--chain`. Without the option, output is byte-identical to before for protein-only
+  inputs (and a matching PAE), and the multi-chain warning stays, now covered by tests.
+- New `protein_chain_ids()`: the chain IDs in one model that hold amino-acid residues, read
+  as `analyze` reads them. The Workbench uses it to refuse the ambiguous multi-chain case.
+- DNA/RNA residues are left out of the protein sequence and counted per chain, with a
+  warning, instead of becoming `X` and counting as non-standard.
+- A PAE matrix whose size differs from the selected model's amino-acid residue count is
+  refused.
+- No adopted qualification record changes: none of their selected chains contains a
+  nucleic acid, all four AlphaFold PAE sizes match their models, and the qualification
+  runner calls the default command, which is unchanged. Software checks do not prove
+  biology.
+
 ## 2026-09-11 — a reference spread across six chains is not full coverage
 
 Diagnostic change in `analyze`, recorded here because it changes what a manifest means

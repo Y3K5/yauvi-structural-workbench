@@ -29,6 +29,10 @@ AA3 = {
 # Explicit sequence normalization only: raw chemical identity remains in every row.
 MODIFIED_PARENTS = {"MSE": "MET", "SEP": "SER", "TPO": "THR", "PTR": "TYR", "HYP": "PRO"}
 BACKBONE = {"N", "CA", "C", "O"}
+# Standard DNA/RNA residue names. Read as amino acids they would become "X" and be
+# counted as non-standard, so they are kept out of the protein sequence and counted
+# per chain instead.
+NUCLEIC_ACIDS = {"A", "C", "G", "U", "I", "N", "DA", "DC", "DG", "DT", "DU", "DI", "DN"}
 
 def _sequence_letter(residue):
     name = residue.resname.upper()
@@ -39,6 +43,8 @@ def _coordinate_residues(chain):
     selected = []
     for residue in rows:
         if residue.id[0] == " ":
+            if residue.resname.strip().upper() in NUCLEIC_ACIDS:
+                continue
             selected.append(residue)
             continue
         if residue.resname.upper() not in MODIFIED_PARENTS or not {"N", "CA", "C"}.issubset(residue.child_dict):
@@ -183,8 +189,12 @@ def read_fasta(path: str | Path | None) -> tuple[str | None, str | None]:
     return identifier, sequence
 
 
-def _parser(path: Path):
-    lower = path.name.lower()
+def _nucleic_acid_residues(chain) -> int:
+    return sum(1 for residue in chain if residue.id[0] == " " and residue.resname.strip().upper() in NUCLEIC_ACIDS)
+
+
+def _parser(path: Path, file_name: str | None = None):
+    lower = (file_name or path.name).lower()
     if lower.endswith((".cif", ".mmcif")):
         return MMCIFParser(QUIET=True).get_structure("query", str(path)), "mmcif"
     return PDBParser(QUIET=True).get_structure("query", str(path)), "pdb"
@@ -308,7 +318,24 @@ def _sequence_map(observed: str, reference: str | None) -> tuple[dict[int, int],
     }
 
 
-def _pae_summary(raw: Any) -> dict[str, Any]:
+def protein_chain_ids(structure_path: str | Path, *, model_index: int = 0, file_name: str | None = None) -> list[str]:
+    """Return the chain IDs in one model that hold at least one amino-acid residue.
+
+    The residues are read exactly as ``analyze`` reads them. ``file_name`` supplies the
+    format when the path itself has no extension (a content-addressed copy).
+    """
+    path = Path(structure_path)
+    try:
+        structure, _ = _parser(path, file_name)
+    except Exception as exc:
+        raise InputError(f"structure cannot be parsed: {type(exc).__name__}: {exc}") from exc
+    models = list(structure.get_models())
+    if not models or model_index < 0 or model_index >= len(models):
+        raise InputError(f"model index {model_index} is outside the structure's models")
+    return sorted(str(ch.id) for ch in models[model_index] if _coordinate_residues(ch))
+
+
+def _pae_summary(raw: Any, residue_count: int | None = None) -> dict[str, Any]:
     if raw is None:
         return {"state": "unevaluated", "detail": "no PAE supplied"}
     matrix = raw
@@ -322,6 +349,10 @@ def _pae_summary(raw: Any) -> dict[str, Any]:
         raise InputError(f"PAE is not numeric: {exc}") from exc
     if array.ndim != 2 or array.shape[0] != array.shape[1] or array.size == 0:
         raise InputError("PAE must be a non-empty square matrix")
+    if residue_count is not None and array.shape[0] != residue_count:
+        raise InputError(
+            f"PAE is {array.shape[0]} x {array.shape[0]} but the selected model has {residue_count} "
+            "amino-acid residues; a PAE matrix must match the model it describes")
     return {
         "state": "evaluated",
         "size": int(array.shape[0]),
@@ -342,8 +373,11 @@ def analyze(
     model_index: int = 0,
     chain: str | None = None,
     chemical_reference: str | Path | None = None,
+    per_chain: bool = False,
 ) -> dict[str, Any]:
     path = Path(structure_path)
+    if per_chain and chain:
+        raise InputError("choose either one chain or per-chain mapping, not both")
     if not path.is_file():
         raise InputError(f"structure not found: {path}")
     gemmi_metadata = _gemmi_metadata(path)
@@ -368,6 +402,7 @@ def analyze(
     sequence_offset = 0
     observed_all = ""
     chain_entries: list[tuple[str, list[Any], str]] = []
+    nucleic_counts: dict[str, int] = {}
     for ch in sorted(model, key=lambda item: str(item.id)):
         if chain and str(ch.id) != chain:
             continue
@@ -375,6 +410,11 @@ def analyze(
         observed = "".join(_sequence_letter(r) for r in amino)
         observed_all += observed
         chain_entries.append((str(ch.id), amino, observed))
+        nucleic = nucleic_counts[str(ch.id)] = _nucleic_acid_residues(ch)
+        if nucleic:
+            warnings.append(
+                f"chain {ch.id}: {nucleic} DNA/RNA residue(s) left out of the protein sequence; "
+                "they are not counted as non-standard amino acids")
 
     # A single-copy reference aligned against several concatenated chains spreads
     # across them: position 1 lands in one chain, position 2 in the next, and
@@ -388,7 +428,7 @@ def analyze(
     # no chain selected and carries a frozen coverage_fraction, and the panel's
     # immutability policy forbids editing a threshold in place. Making the ambiguity
     # visible costs nothing; changing the number requires a new collection version.
-    if chain is None and len(chain_entries) > 1:
+    if chain is None and not per_chain and len(chain_entries) > 1:
         warnings.append(
             "reference mapped across "
             + str(len(chain_entries))
@@ -400,7 +440,21 @@ def analyze(
             "chain for a usable residue map."
         )
 
-    mapping, completeness = _sequence_map(observed_all, reference_sequence)
+    chain_maps: dict[str, tuple[dict[int, int], dict[str, Any]]] = {}
+    if per_chain:
+        # Opt-in: the reference is aligned to each protein chain on its own, so every
+        # chain gets its own residue map and coverage figure. There is no single
+        # whole-file coverage number in this mode.
+        mapping = {}
+        for chain_id, amino, observed in chain_entries:
+            chain_maps[chain_id] = _sequence_map(observed, reference_sequence) if amino else (
+                {}, {"state": "unevaluated", "detail": "no amino-acid residues in this chain"})
+        protein_chains = [cid for cid, amino, _ in chain_entries if amino]
+        completeness = ({"state": "unevaluated", "detail": "no reference sequence supplied"} if reference_sequence is None
+                        else {"state": "evaluated_per_chain", "protein_chains": protein_chains,
+                              "detail": "one reference map per protein chain; see each chain summary's completeness"})
+    else:
+        mapping, completeness = _sequence_map(observed_all, reference_sequence)
     for chain_id, amino, observed in chain_entries:
         missing_backbone = 0
         nonstandard = 0
@@ -433,7 +487,7 @@ def analyze(
                 "normalized_parent_component_id": MODIFIED_PARENTS.get(residue.resname.upper(), residue.resname.upper()),
                 "sequence_normalization": "explicit_modified_parent_v1" if residue.resname.upper() in MODIFIED_PARENTS else "unchanged",
                 "model_index": model_index,
-                "sequence_index": mapping.get(global_index),
+                "sequence_index": chain_maps[chain_id][0].get(local_index) if per_chain else mapping.get(global_index),
                 "missing_backbone_atoms": missing,
                 "altlocs": altlocs,
                 "mean_b_factor": round(float(np.mean(b_factors)), 6) if b_factors else None,
@@ -460,6 +514,8 @@ def analyze(
             "missing_backbone_residues": missing_backbone,
             "nonstandard_residues": nonstandard,
             "chain_breaks": chain_breaks,
+            **({"completeness": chain_maps[chain_id][1]} if per_chain else {}),
+            **({"nucleic_acid_residues": nucleic_counts[chain_id]} if nucleic_counts[chain_id] else {}),
         })
         sequence_offset += len(amino)
 
@@ -482,6 +538,7 @@ def analyze(
             "format": fmt,
             "selected_model": model_index,
             "selected_chain": chain,
+            **({"chain_mode": "per_chain"} if per_chain else {}),
             "model_count": len(models),
             "chains": available_chains,
             "assemblies": _assemblies(path, fmt),
@@ -504,7 +561,7 @@ def analyze(
         "provenance": prov,
         "reference": {"id": reference_id or "", "sequence_supplied": reference_sequence is not None},
         "completeness": completeness,
-        "pae": _pae_summary(pae),
+        "pae": _pae_summary(pae, None if pae is None else sum(len(_coordinate_residues(ch)) for ch in model)),
         "external_validation": dict(validation_report) if validation_report is not None else {
             "state": "missing", "metrics": {},
             "limitations": ["No wwPDB, MolProbity, or Phenix validation report was supplied."],
@@ -573,6 +630,7 @@ def write_outputs(out_dir: str | Path, document: Mapping[str, Any]) -> list[Path
         "parameters": {
             "selected_model": document["coordinate"]["selected_model"],
             "selected_chain": document["coordinate"]["selected_chain"],
+            **({"per_chain": True} if document["coordinate"].get("chain_mode") == "per_chain" else {}),
             "provenance_class": document["provenance"]["class"],
             "confidence_encoding": document["provenance"]["confidence_encoding"],
             "reference_sequence_supplied": document["reference"]["sequence_supplied"],

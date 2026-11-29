@@ -279,7 +279,7 @@ usage: structqc validate [-h] --structure STRUCTURE [--subject-id SUBJECT_ID]
                          [--validation-report VALIDATION_REPORT]
                          [--chemical-reference CHEMICAL_REFERENCE]
                          [--require-external-validation] [--model MODEL]
-                         [--chain CHAIN]
+                         [--chain CHAIN] [--per-chain]
 
 options:
   -h, --help            show this help message and exit
@@ -294,6 +294,9 @@ options:
   --require-external-validation
   --model MODEL
   --chain CHAIN
+  --per-chain           map the reference sequence to each protein chain
+                        separately (one residue map and coverage figure per
+                        chain); not with --chain
 ```
 
 ### `structqc fetch`
@@ -315,7 +318,7 @@ usage: structqc run [-h] --structure STRUCTURE [--subject-id SUBJECT_ID]
                     [--validation-report VALIDATION_REPORT]
                     [--chemical-reference CHEMICAL_REFERENCE]
                     [--require-external-validation] [--model MODEL]
-                    [--chain CHAIN] --out OUT
+                    [--chain CHAIN] [--per-chain] --out OUT
 
 options:
   -h, --help            show this help message and exit
@@ -330,6 +333,9 @@ options:
   --require-external-validation
   --model MODEL
   --chain CHAIN
+  --per-chain           map the reference sequence to each protein chain
+                        separately (one residue map and coverage figure per
+                        chain); not with --chain
   --out OUT
 ```
 
