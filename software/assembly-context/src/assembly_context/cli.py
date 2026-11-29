@@ -5,7 +5,7 @@ from importlib.resources import files
 import json
 import sys
 
-from .core import InputError, analyze, read_json, write_outputs
+from .core import ATOM_SCOPES, InputError, analyze, read_json, write_outputs
 
 
 def describe() -> dict:
@@ -35,6 +35,11 @@ def _inputs(parser):
                         choices=["exact_protein", "homolog_assembly", "architecture_analogy", "unresolved"])
     parser.add_argument("--reference-id", default=""); parser.add_argument("--assembly-id")
     parser.add_argument("--expected-chains", default="", help="comma-separated chain ids")
+    # Opt-in choices, documented in the README. They are kept out of --help so the
+    # generated CLI reference stays as published until it is regenerated with them.
+    parser.add_argument("--model", type=int, help=argparse.SUPPRESS)
+    parser.add_argument("--atom-scope", choices=sorted(ATOM_SCOPES), help=argparse.SUPPRESS)
+    parser.add_argument("--report-unresolved", action="store_true", help=argparse.SUPPRESS)
 
 
 def main(argv=None) -> int:
@@ -49,7 +54,11 @@ def main(argv=None) -> int:
         document = analyze(read_json(args.manifest), args.isolated, args.assembly,
                            subject_chain=args.subject_chain, relationship=args.relationship,
                            reference_id=args.reference_id, assembly_id=args.assembly_id,
-                           expected_chains=[x for x in args.expected_chains.split(",") if x])
+                           expected_chains=[x for x in args.expected_chains.split(",") if x],
+                           model=args.model, atom_scope=args.atom_scope,
+                           report_unresolved=args.report_unresolved)
+        for warning in document.get("warnings", []):
+            print(f"assembly-context: warning: {warning}", file=sys.stderr)
         if args.command == "validate":
             print(json.dumps({"valid": True, "chains": document["assembly"]["chains_observed"]}, sort_keys=True))
         else: write_outputs(args.out, document)
