@@ -505,3 +505,74 @@ raise SystemExit(0)
     assert "VINA_POSES.pdbqt" in execution["outputs"]
     assert execution["limitations"] == [EXECUTION_CLAIM]
     assert (outs[0] / "VINA_POSES.pdbqt").read_text(encoding="utf-8") == "REMARK synthetic pose\n"
+
+
+# An undeclared metal, cofactor, or water used to be written as an empty list, which reads as "none".
+
+CONTENT = ["retained_waters", "metals", "cofactors"]
+
+
+def _outputs(tmp_path: Path, spec: dict) -> tuple[dict, dict, dict]:
+    config = _spec(tmp_path, spec)
+    prepared, executed = tmp_path / "prepared", tmp_path / "executed"
+    main(["run", "--config", str(config), "--out", str(prepared)])
+    main(["execute", "--job", str(prepared / "DOCKING_JOB.json"), "--out", str(executed)])
+    return tuple(json.loads(path.read_text(encoding="utf-8")) for path in (
+        prepared / "DOCKING_JOB.json", prepared / "RUN_MANIFEST.json", executed / "DOCKING_EXECUTION.json"))
+
+
+@pytest.mark.parametrize("preparation", [None, {}, {"retained_waters": None, "metals": None, "cofactors": None}])
+def test_undeclared_waters_metals_and_cofactors_say_not_declared(tmp_path, monkeypatch, preparation):
+    _hide_runtimes(monkeypatch)
+    spec = _inputs(tmp_path)
+    if preparation is not None:
+        spec["preparation"] = preparation
+    job, run, execution = _outputs(tmp_path, spec)
+    for item in CONTENT:
+        assert job["preparation"][item] == "not_declared"
+        assert run["parameters"]["preparation"][item] == "not_declared"
+    for document in (job, execution):
+        assert document["preparation_not_declared"] == CONTENT
+        assert "does not mean the receptor has none" in document["preparation_note"]
+    assert job["preparation"]["protonation_assumptions"] == "unresolved"
+    assert job["missing_evidence"] == ["autodock_vina_runtime"]
+
+
+def test_a_declared_empty_list_stays_a_declaration_of_none(tmp_path, monkeypatch):
+    _hide_runtimes(monkeypatch)
+    spec = _inputs(tmp_path)
+    spec["preparation"] = {"metals": ["ZN A 301"], "cofactors": []}
+    job, _run, execution = _outputs(tmp_path, spec)
+    assert job["preparation"]["metals"] == ["ZN A 301"]
+    assert job["preparation"]["cofactors"] == []
+    assert job["preparation"]["retained_waters"] == "not_declared"
+    assert job["preparation_not_declared"] == execution["preparation_not_declared"] == ["retained_waters"]
+
+
+def test_a_fully_declared_job_gets_no_extra_keys(tmp_path, monkeypatch):
+    _hide_runtimes(monkeypatch)
+    spec = _inputs(tmp_path)
+    spec["preparation"] = {item: [] for item in CONTENT}
+    job, _run, execution = _outputs(tmp_path, spec)
+    for document in (job, execution):
+        assert "preparation_not_declared" not in document
+        assert "preparation_note" not in document
+
+
+def test_validate_names_what_was_not_declared(tmp_path, capsys, monkeypatch):
+    _hide_runtimes(monkeypatch)
+    spec = _inputs(tmp_path)
+    code, out, _err = _cli(capsys, ["validate", "--config", str(_spec(tmp_path, spec))])
+    assert code == 1
+    assert json.loads(out)["preparation_not_declared"] == CONTENT
+    spec["preparation"] = {item: [] for item in CONTENT}
+    _code, out, _err = _cli(capsys, ["validate", "--config", str(_spec(tmp_path, spec))])
+    assert "preparation_not_declared" not in json.loads(out)
+
+
+def test_what_was_declared_does_not_change_the_job_id(tmp_path):
+    spec = _inputs(tmp_path)
+    undeclared = prepare_job(spec, base_dir=tmp_path, out_dir=tmp_path / "a")
+    spec["preparation"] = {item: [] for item in CONTENT}
+    declared = prepare_job(spec, base_dir=tmp_path, out_dir=tmp_path / "b")
+    assert undeclared["job_id"] == declared["job_id"]

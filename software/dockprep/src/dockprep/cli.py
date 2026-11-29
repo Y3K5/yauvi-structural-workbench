@@ -49,7 +49,10 @@ def main(argv=None) -> int:
             import tempfile
             with tempfile.TemporaryDirectory() as temporary:
                 document = prepare_job(read_json(spec_path), base_dir=spec_path.parent, out_dir=temporary)
-            print(json.dumps({"valid": True, "job_id": document["job_id"], "missing_evidence": document["missing_evidence"]}, sort_keys=True))
+            report = {"valid": True, "job_id": document["job_id"], "missing_evidence": document["missing_evidence"]}
+            if "preparation_not_declared" in document:
+                report["preparation_not_declared"] = document["preparation_not_declared"]
+            print(json.dumps(report, sort_keys=True))
             return 1 if document["missing_evidence"] else 0
         document = prepare_job(read_json(spec_path), base_dir=spec_path.parent, out_dir=args.out)
         write_job(args.out, document, config_sha256=sha256(spec_path))

@@ -13,6 +13,19 @@ SCHEMA_VERSION = "1.0"
 JOB_TYPES = {"small_molecule", "protein_protein", "protein_peptide"}
 HADDOCK_CONTAINER_IMAGE = "protein-platform-haddock3:2026.7.0"
 HADDOCK_CONTAINER_DIGEST = "sha256:c3a49243bb3c2cdf5be489096b75501ccb83dcc8cc2442532fa82afdb785c6b7"
+# An empty list would claim the receptor has none, so an undeclared item says so instead.
+NOT_DECLARED = "not_declared"
+CONTENT_ITEMS = ("retained_waters", "metals", "cofactors")
+NOT_DECLARED_NOTE = ("Not declared in the job spec. This does not mean the receptor has none: "
+                     "DockPrep does not inspect the structure for them.")
+
+
+def _not_declared(preparation: Any) -> dict[str, Any]:
+    """Output keys naming what was left undeclared; empty when everything was declared."""
+    if not isinstance(preparation, Mapping):
+        return {}
+    items = [item for item in CONTENT_ITEMS if preparation.get(item) == NOT_DECLARED]
+    return {"preparation_not_declared": items, "preparation_note": NOT_DECLARED_NOTE} if items else {}
 
 
 class InputError(RuntimeError):
@@ -165,8 +178,12 @@ def prepare_job(spec: Mapping[str, Any], *, base_dir: str | Path, out_dir: str |
     if approval["approved_job_type"] and approval["approved_job_type"] != job_type:
         raise ScientificBlock("approval job_type does not match the requested job")
     preparation = dict(spec.get("preparation", {}))
-    for key in ("protonation_assumptions", "retained_waters", "metals", "cofactors", "repaired_atoms", "flexible_residues"):
-        preparation.setdefault(key, [] if key != "protonation_assumptions" else "unresolved")
+    preparation.setdefault("protonation_assumptions", "unresolved")
+    for key in ("repaired_atoms", "flexible_residues"):
+        preparation.setdefault(key, [])
+    for key in CONTENT_ITEMS:
+        if preparation.get(key) is None:
+            preparation[key] = NOT_DECLARED
     search = _search(spec, job_type)
     restraints = list(spec.get("restraints", []))
     receptor = _copy_input(receptor_path, out, "receptor")
@@ -191,7 +208,7 @@ def prepare_job(spec: Mapping[str, Any], *, base_dir: str | Path, out_dir: str |
     return {
         "schema_version": SCHEMA_VERSION, "module_id": "docking_preparation", "job_id": "dock_" + _json_sha256(content)[:16],
         "job_type": job_type, "receptor": receptor, "ligand": ligand | {"chemistry": chemistry},
-        "preparation": preparation, "search": search, "restraints": restraints,
+        "preparation": preparation, **_not_declared(preparation), "search": search, "restraints": restraints,
         "approval": approval, "source_terms": {"derivatives_allowed": True, "docking_allowed": True},
         "execution": {"engine": engine, "status": "ready", "runtime_available_at_preparation": runtime_available,
                       "canonical_adapter": "refinement_workflow/run_haddock_matrix.py" if engine == "haddock3" else "meeko_vina",
@@ -329,6 +346,7 @@ def execute_job(job_path: str | Path, out_dir: str | Path) -> tuple[dict[str, An
         "status": status, "input_sha256": {"job": sha256(job_file), "receptor": job["receptor"]["sha256"], "ligand": job["ligand"]["sha256"]},
         "runtime": runtime, "outputs": sorted(output_files + logs), "missing_evidence": sorted(set(missing)),
         "limitations": ["A docking score is not affinity, engagement, activity, efficacy, or mechanism."],
+        **_not_declared(job.get("preparation")),
     }
     (out / "DOCKING_EXECUTION.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return manifest, returncode
