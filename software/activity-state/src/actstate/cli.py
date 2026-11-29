@@ -69,7 +69,13 @@ def _describe() -> dict:
                 "columns_used": [
                     "accession", "sequence", "ft_act_site", "ft_binding",
                     "ft_site", "cc_cofactor", "ec", "xref_interpro", "xref_pfam",
+                    "coordinate_provenance",
                 ],
+                "note": (
+                    "coordinate_provenance is optional and is not a UniProt column: "
+                    "experimental, predicted or blank. A declared value wins over what "
+                    "the structure header or file name suggests; any other word is refused."
+                ),
             },
             {"name": "fasta", "format": "FASTA", "required": False},
             {"name": "structures", "format": "directory of PDB/mmCIF", "required": False},

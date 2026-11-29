@@ -13,7 +13,7 @@ import pytest
 
 from actstate import __version__
 from actstate.cli import RESULT_NAME, TABLE_NAME, EXIT_BLOCKED, EXIT_OK, EXIT_USAGE, main
-from actstate.core import LABELS, SIGNAL_STATES
+from actstate.core import DECLARED_PROVENANCE, LABELS, SIGNAL_STATES
 from actstate.io import read_annotation_table, read_fasta
 
 MODULE_SOURCES = Path(__file__).resolve().parent.parent / "src" / "actstate" / "sources.yaml"
@@ -36,6 +36,14 @@ def test_describe_is_valid_json_and_names_the_module(described):
 def test_describe_lists_the_closed_label_vocabulary(described):
     assert described["labels"] == list(LABELS)
     assert described["signal_states"] == list(SIGNAL_STATES)
+
+
+def test_describe_lists_the_optional_provenance_column(described):
+    table = next(i for i in described["inputs"] if i["name"] == "annotation_table")
+    assert "coordinate_provenance" in table["columns_used"]
+    # The accepted words are part of the contract: any other one is refused.
+    for word in DECLARED_PROVENANCE:
+        assert word in table["note"]
 
 
 def test_describe_names_every_signal_the_code_emits(described, intact_record):

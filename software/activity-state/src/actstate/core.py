@@ -49,11 +49,11 @@ Three rules constrain what may be concluded:
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Mapping, Sequence
 
 from .features import FeatureSet, parse_cofactors, parse_features
-from .structure import Structure, pairwise_distances
+from .structure import Residue, Structure, pairwise_distances
 
 # Residues that can participate in catalysis — nucleophiles, acid/base pairs,
 # metal ligands, and the two that act through backbone geometry. A position
@@ -70,6 +70,30 @@ CATALYTICALLY_COMPETENT = frozenset("DEHCKRSTYNQGW")
 # For validating a curator-supplied expectation. A residue outside this is not
 # an amino acid and the entry is rejected rather than compared.
 STANDARD_AMINO_ACIDS = frozenset("ACDEFGHIKLMNPQRSTVWY")
+
+# Residue names that molecular-dynamics tools write for a protonation or
+# disulfide state. Used only to compare identity with the reference sequence.
+PROTONATION_STATE_NAMES = {
+    "HID": "H", "HIE": "H", "HIP": "H", "HSD": "H", "HSE": "H", "HSP": "H",
+    "CYX": "C", "CYM": "C", "ASH": "D", "GLH": "E", "LYN": "K",
+}
+
+# Ions that the structure reader files with crystallisation additives, and the
+# cofactor names under which an annotation may declare them. Keys are component
+# identifiers. Presence of one says nothing about whether it fills the site.
+BUFFER_LISTED_IONS = {
+    "NA": ("na(+)", "na+", "sodium", "sodium(1+)"),
+    "K": ("k(+)", "k+", "potassium", "potassium(1+)"),
+    "CL": ("cl(-)", "cl-", "chloride"),
+}
+
+# What a user may declare about where coordinates came from.
+DECLARED_PROVENANCE = ("experimental", "predicted")
+
+NO_PROVENANCE_NOTE = (
+    "no coordinate provenance was declared; predicted-model status was read from the "
+    "header and file name only"
+)
 
 # Upper bound on the separation of two residues that belong to one active site.
 # Generous on purpose: catalytic residues are typically within ~10 A, and the
@@ -124,6 +148,8 @@ class ProteinRecord:
     interpro: str = ""
     pfam: str = ""
     protein_name: str = ""
+    # "experimental", "predicted", "" (asked for and left blank) or None (never asked).
+    coordinate_provenance: str | None = None
 
     def features(self) -> FeatureSet:
         joined = "; ".join(p for p in (self.act_site_raw, self.binding_raw, self.site_raw) if p)
@@ -144,6 +170,8 @@ class ActivityAssessment:
     declared_cofactors: Sequence[str] = ()
     unparsed_features: Sequence[str] = ()
     rationale: str = ""
+    # Only set when there is something to say about declared provenance.
+    coordinate_provenance: Mapping[str, object] | None = None
 
     def __post_init__(self) -> None:
         if self.label not in LABELS:
@@ -315,12 +343,96 @@ def completeness_signal(
     )
 
 
+def _identity_letter(residue: Residue) -> str:
+    return PROTONATION_STATE_NAMES.get(residue.name.upper(), residue.one_letter)
+
+
+def _identity_mismatches(
+    positions: Sequence[int], residues: Mapping[int, Residue], sequence: str
+) -> dict[int, Residue]:
+    """Declared positions where the coordinates hold a different residue.
+
+    The numbering of a coordinate file is not guaranteed to be the numbering of
+    the annotation: mature chains, constructs and homologues are all commonly
+    renumbered. A position that is out of range of the sequence is left to the
+    completeness signal, which already reports it.
+    """
+    return {
+        p: residues[p]
+        for p in positions
+        if p in residues
+        and 1 <= p <= len(sequence)
+        and _identity_letter(residues[p]) != sequence[p - 1].upper()
+    }
+
+
+def _mismatch_signal(
+    mismatched: Mapping[int, Residue], sequence: str, values: Mapping[str, object]
+) -> Signal:
+    found = ", ".join(
+        f"position {p} is {sequence[p - 1].upper()} in the reference sequence and "
+        f"{r.name} in the coordinates"
+        for p, r in sorted(mismatched.items())
+    )
+    return Signal(
+        "geometry",
+        "unevaluable",
+        (
+            f"numbering or identity mismatch: {found}. The file may be numbered "
+            "differently from the reference, be a variant or be another protein, so "
+            "site geometry is not evaluated"
+        ),
+        {
+            **values,
+            "identity_mismatch": {
+                str(p): {"reference": sequence[p - 1].upper(), "coordinates": r.name}
+                for p, r in sorted(mismatched.items())
+            },
+        },
+    )
+
+
+def _single_position_check(
+    position: int, structure: Structure, chain: str | None, sequence: str
+) -> Signal | None:
+    """One position has no geometry, but its identity can still be wrong."""
+    if not 1 <= position <= len(sequence):
+        return None
+    chains = [chain] if chain is not None else list(structure.chains())
+    found = [
+        residue
+        for residue in (structure.by_seq_id(c).get(position) for c in chains)
+        if residue is not None
+    ]
+    values = {"catalytic_positions": [position]}
+    if not found:
+        codes = structure.insertion_codes(position, chain)
+        return Signal(
+            "geometry",
+            "unevaluable",
+            (
+                f"numbering or identity mismatch: the coordinates hold no residue at the "
+                f"declared position {position}"
+                + (
+                    f", only insertion code(s) {', '.join(f'{position}{c}' for c in codes)}"
+                    if codes
+                    else ""
+                )
+            ),
+            values,
+        )
+    if any(_identity_letter(r) == sequence[position - 1].upper() for r in found):
+        return None
+    return _mismatch_signal({position: found[0]}, sequence, values)
+
+
 def geometry_signal(
     features: FeatureSet,
     structure: Structure | None,
     *,
     chain: str | None = None,
     max_separation: float = SITE_CLUSTER_MAX_ANGSTROM,
+    sequence: str = "",
 ) -> Signal:
     """Are the catalytic residues mutually positioned as one site?"""
     positions = features.catalytic_positions()
@@ -333,6 +445,10 @@ def geometry_signal(
             "no structure supplied, so active-site geometry was not evaluated",
         )
     if len(positions) < 2:
+        if sequence:
+            problem = _single_position_check(positions[0], structure, chain, sequence)
+            if problem is not None:
+                return problem
         return Signal(
             "geometry",
             "unevaluated",
@@ -346,7 +462,11 @@ def geometry_signal(
     # describe whichever chain was parsed last. Say so instead of guessing.
     if chain is None:
         carrying = sorted(
-            {r.chain for r in structure.residues if r.seq_id in set(positions)}
+            {
+                r.chain
+                for r in structure.residues
+                if r.seq_id in set(positions) and not r.ins_code
+            }
         )
         if len(carrying) > 1:
             return Signal(
@@ -368,6 +488,17 @@ def geometry_signal(
         "missing_from_structure": missing,
     }
 
+    # Identity comes before coverage: a file numbered differently from the
+    # annotation explains missing positions too, and measuring whatever happens
+    # to carry those numbers would describe the wrong residues.
+    mismatched = _identity_mismatches(positions, residues, sequence) if sequence else {}
+    if mismatched:
+        return _mismatch_signal(mismatched, sequence, coverage)
+
+    inserted = {
+        str(p): codes for p in missing if (codes := structure.insertion_codes(p, chain))
+    }
+
     # A declared catalytic position with no density cannot be measured, and the
     # positions that *are* present will cluster perfectly well without it.
     # Measuring the remainder and returning a verdict answers a question nobody
@@ -376,15 +507,21 @@ def geometry_signal(
     # site as better the less of that site was observed. Refuse instead, and say
     # how much of the declared set was actually seen.
     if missing:
+        detail = (
+            f"{len(found)} of {len(positions)} declared catalytic position(s) are "
+            f"resolved in the coordinates (missing {missing}); site geometry is not "
+            "evaluated over part of a declared set"
+        )
+        if inserted:
+            detail += (
+                f". Position(s) {', '.join(sorted(inserted, key=int))} exist only with an "
+                "insertion code, which is not the same residue number"
+            )
         return Signal(
             "geometry",
             "unevaluable",
-            (
-                f"{len(found)} of {len(positions)} declared catalytic position(s) are "
-                f"resolved in the coordinates (missing {missing}); site geometry is not "
-                "evaluated over part of a declared set"
-            ),
-            coverage,
+            detail,
+            {**coverage, "insertion_coded_only": inserted} if inserted else coverage,
         )
 
     pairs = pairwise_distances(found)
@@ -414,6 +551,19 @@ def geometry_signal(
     )
 
 
+def _declared_ions_present(
+    declared: Sequence[str], structure: Structure
+) -> dict[str, list[str]]:
+    """Declared buffer-listed ions found in the file, by component identifier."""
+    in_file = {h.name.upper() for h in structure.heteroatoms}
+    found: dict[str, list[str]] = {}
+    for name in declared:
+        for component, aliases in BUFFER_LISTED_IONS.items():
+            if component in in_file and name.strip().lower() in aliases:
+                found.setdefault(component, []).append(name)
+    return found
+
+
 def occupancy_signal(record: ProteinRecord, structure: Structure | None) -> Signal:
     """Apo or holo: does the entry declare a cofactor, and is one present?"""
     declared = record.declared_cofactors()
@@ -437,6 +587,28 @@ def occupancy_signal(record: ProteinRecord, structure: Structure | None) -> Sign
             "no cofactor is declared and none is present; occupancy is not a question here",
         )
     if declared and not present:
+        ions = _declared_ions_present(declared, structure)
+        if ions:
+            matched = {name for names in ions.values() for name in names}
+            others = [name for name in declared if name not in matched]
+            return Signal(
+                "occupancy",
+                "unavailable",
+                (
+                    f"declared ion present, occupancy not assessed: {sorted(ions)} in the "
+                    "coordinates is also a common crystallisation additive, and neither "
+                    "its role nor its distance to the site is checked"
+                    + (
+                        f"; no matching group was found for the other declared "
+                        f"cofactor(s) {others}"
+                        if others
+                        else ""
+                    )
+                ),
+                {"declared_cofactors": list(declared), "present": [],
+                 "declared_ions_present": sorted(ions), "declared_not_found": others,
+                 "identity_verified": False, "proximity_verified": False},
+            )
         return Signal(
             "occupancy",
             "contradicted",
@@ -659,6 +831,36 @@ def assign_label(signals: Sequence[Signal], *, structure: Structure | None) -> t
     )
 
 
+def apply_declared_provenance(
+    structure: Structure | None, declared: str | None
+) -> tuple[Structure | None, dict[str, object] | None]:
+    """Prefer what the user declared over what the header or file name suggests.
+
+    Returns the structure to assess and what to record about it. With nothing
+    asked (`declared` is None) nothing changes and nothing is recorded here.
+    """
+    if structure is None or declared is None:
+        return structure, None
+    hint = structure.source_note if structure.is_predicted else ""
+    word = declared.strip().lower()
+    if word not in DECLARED_PROVENANCE:
+        return structure, {
+            "declared": None, "detected_hint": hint or None, "note": NO_PROVENANCE_NOTE
+        }
+    predicted = word == "predicted"
+    note = f"coordinates declared {word}"
+    if hint and not predicted:
+        note += f", although detection found a sign of prediction ({hint})"
+    return (
+        replace(
+            structure,
+            is_predicted=predicted,
+            source_note="provenance declared predicted" if predicted else "",
+        ),
+        {"declared": word, "detected_hint": hint or None, "note": note},
+    )
+
+
 def assess(
     record: ProteinRecord,
     *,
@@ -671,14 +873,27 @@ def assess(
 ) -> ActivityAssessment:
     """Assess one protein. Pure: no IO, no network, no paths."""
     features = record.features()
+    structure, provenance = apply_declared_provenance(structure, record.coordinate_provenance)
     signals = (
         completeness_signal(record, features, expected_residues=expected_residues),
-        geometry_signal(features, structure, chain=chain, max_separation=max_separation),
+        geometry_signal(
+            features, structure, chain=chain, max_separation=max_separation,
+            sequence=record.sequence,
+        ),
         occupancy_signal(record, structure),
         conformation_signal(reference_comparison),
         assembly_signal(fold_state),
     )
     label, rationale = assign_label(signals, structure=structure)
+    if provenance and provenance["declared"] == "experimental" and provenance["detected_hint"]:
+        rationale += f"; {provenance['note']}"
+    # The strongest label rests on the coordinates being experimental. If nobody
+    # said so, say that, because the header check can miss a predicted model.
+    if label == "active_state_supported" and not (provenance and provenance["declared"]):
+        rationale += f"; {NO_PROVENANCE_NOTE}"
+        provenance = provenance or {
+            "declared": None, "detected_hint": None, "note": NO_PROVENANCE_NOTE
+        }
     return ActivityAssessment(
         accession=record.accession,
         label=label,
@@ -687,4 +902,5 @@ def assess(
         declared_cofactors=record.declared_cofactors(),
         unparsed_features=features.unparsed,
         rationale=rationale,
+        coordinate_provenance=provenance,
     )

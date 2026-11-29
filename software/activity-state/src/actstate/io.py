@@ -17,7 +17,7 @@ import json
 from pathlib import Path
 from typing import Iterable, Mapping, Sequence
 
-from .core import ActivityAssessment, ProteinRecord
+from .core import DECLARED_PROVENANCE, ActivityAssessment, ProteinRecord
 
 SCHEMA_VERSION = "1.1"
 
@@ -34,6 +34,8 @@ COLUMN_ALIASES: Mapping[str, tuple[str, ...]] = {
     "interpro": ("xref_interpro", "InterPro", "interpro"),
     "pfam": ("xref_pfam", "Pfam", "pfam"),
     "protein_name": ("protein_name", "Protein names", "Protein name"),
+    # Not a UniProt column: the user adds it to say where the coordinates came from.
+    "coordinate_provenance": ("coordinate_provenance",),
 }
 
 
@@ -75,6 +77,13 @@ def read_annotation_table(path: str | Path) -> list[ProteinRecord]:
             accession = (row.get(columns["accession"]) or "").strip()
             if not accession:
                 continue
+            if "coordinate_provenance" in columns:
+                declared = (row.get(columns["coordinate_provenance"]) or "").strip()
+                if declared and declared.lower() not in DECLARED_PROVENANCE:
+                    raise InputError(
+                        f"{accession}: coordinate_provenance is {declared!r}; use "
+                        f"{' or '.join(DECLARED_PROVENANCE)}, or leave it blank"
+                    )
             records.append(
                 ProteinRecord(
                     accession=accession,
@@ -163,7 +172,7 @@ def _signal_payload(signal) -> dict:
 
 
 def assessment_payload(assessment: ActivityAssessment) -> dict:
-    return {
+    payload = {
         "accession": assessment.accession,
         "label": assessment.label,
         "rationale": assessment.rationale,
@@ -172,6 +181,9 @@ def assessment_payload(assessment: ActivityAssessment) -> dict:
         "unparsed_features": list(assessment.unparsed_features),
         "signals": [_signal_payload(s) for s in assessment.signals],
     }
+    if assessment.coordinate_provenance is not None:
+        payload["coordinate_provenance"] = dict(assessment.coordinate_provenance)
+    return payload
 
 
 def build_document(

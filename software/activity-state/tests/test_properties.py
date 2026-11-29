@@ -802,7 +802,8 @@ def test_a_single_catalytic_position_has_no_geometry(case):
     structure = Structure(
         identifier="S",
         residues=(
-            Residue(seq_id=positions[0], name="SER", chain="A",
+            Residue(seq_id=positions[0], chain="A",
+                    name=ONE_TO_THREE[record.sequence[positions[0] - 1]],
                     x=0.0, y=0.0, z=0.0, atom_used="CB"),
         ),
         heteroatoms=(),

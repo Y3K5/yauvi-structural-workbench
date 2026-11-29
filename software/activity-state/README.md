@@ -39,7 +39,9 @@ A closed six-value vocabulary. Nothing else is ever emitted.
 2. **A predicted model alone can never yield `active_state_supported`.** A
    predictor reproduces the fold it was trained to reproduce; that is not an
    observation of a functional state. The reader detects AlphaFold and similar
-   headers and the label is capped accordingly.
+   headers and the label is capped accordingly. That detection can miss a model
+   and can flag an experimental entry that merely mentions a predictor, so say
+   which it is with the `coordinate_provenance` column (see Inputs).
 3. **An unavailable signal is recorded as unavailable.** It never becomes a
    neutral value, and it never quietly drops out of the summary. `probable_active`
    most often means *a signal could not be evaluated*, not *the evidence was weak* —
@@ -75,10 +77,24 @@ a position carrying no `ACT_SITE` annotation, or anything that is not a standard
 one-letter code — is rejected, named in `rejected_expectations`, and has no
 effect on the label.
 
+`geometry` first checks that the coordinates hold, at each annotated catalytic
+position, the residue the reference sequence has there. If they do not, or the
+position exists only with an insertion code (52A is not 52), geometry is
+`unevaluable` and the label is `indeterminate`. This catches a file numbered
+differently from the reference, and also a deliberately mutated structure. It
+needs a reference sequence, and it cannot catch a shifted numbering that happens
+to land on the same residues.
+
 `occupancy` ignores a maintained set of common solvent, buffer, and
 cryoprotectant components. It presently detects candidate non-solvent
 heteroatoms but does not prove that the observed component identity matches the
-declared cofactor; mismatches require expert review.
+declared cofactor; mismatches require expert review. Na+, K+ and chloride are on
+the additive list: when one is a declared cofactor and is in the file, the signal
+says "declared ion present, occupancy not assessed" instead of calling the
+structure apo.
+
+PTR, SEP and TPO are read as polymer residues. Other modified residues written as
+HETATM are still read as ligands.
 
 `conformation` reports `unavailable` out of the box. It needs a curated set of
 reference structures of known state, and **no such set ships with this module** —
@@ -97,6 +113,12 @@ examples/
   fold_state.json              optional; keyed by accession
   reference_comparison.json    optional; keyed by accession
 ```
+
+One column is not from UniProt. Add `coordinate_provenance` to the annotation
+table with `experimental`, `predicted` or blank for each protein. What is declared
+wins over the header and file name; any other word is refused. A blank, or an
+`active_state_supported` result with no column, is reported in the result as
+"no coordinate provenance was declared".
 
 Column names are matched against both UniProt's field names (`ft_act_site`) and
 its display headers (`Active site`), so an export from either the API or the web

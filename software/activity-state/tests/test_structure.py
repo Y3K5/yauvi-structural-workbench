@@ -147,3 +147,71 @@ def test_mmcif_without_atom_site_is_an_error(tmp_path):
     path.write_text("data_TEST\n#\n_entry.id TEST\n", encoding="utf-8")
     with pytest.raises(StructureError, match="no atom_site"):
         read_structure(path)
+
+
+# --- phosphorylated residues are polymer, not ligands ----------------------
+
+PHOSPHO = [("SEP", "S"), ("TPO", "T"), ("PTR", "Y")]
+
+
+@pytest.mark.parametrize(("name", "letter"), PHOSPHO)
+@pytest.mark.parametrize("record", ["HETATM", "ATOM"])
+def test_a_phospho_residue_is_read_as_a_polymer_residue(
+    write_atoms, triad_entries, name, letter, record
+):
+    entries = triad_entries[:2] + [
+        {"res": name, "seq": 14, "xyz": (2.0, 3.5, 0.0), "record": record}
+    ]
+    structure = read_structure(write_atoms("p.pdb", entries))
+    assert structure.by_seq_id()[14].name == name
+    assert structure.by_seq_id()[14].one_letter == letter
+    assert structure.heteroatoms == ()
+
+
+@pytest.mark.parametrize(("name", "letter"), PHOSPHO)
+def test_a_phospho_residue_is_read_from_mmcif(tmp_path, name, letter):
+    path = tmp_path / "p.cif"
+    path.write_text(
+        MMCIF.replace("ATOM 3 CB SER A 14", f"HETATM 3 CB {name} A 14"), encoding="utf-8"
+    )
+    structure = read_structure(path)
+    assert structure.by_seq_id()[14].one_letter == letter
+    assert [h.name for h in structure.heteroatoms] == ["ZN"]
+
+
+# --- insertion codes -------------------------------------------------------
+
+
+def test_insertion_codes_keep_residues_apart(write_atoms):
+    # 52 is a glycine (CA only). Keyed on number alone, the CB of 52A replaced it.
+    path = write_atoms("ab.pdb", [
+        {"res": "GLY", "seq": 52, "xyz": (0.0, 0.0, 0.0)},
+        {"res": "SER", "seq": 52, "ins": "A", "xyz": (9.0, 0.0, 0.0)},
+        {"res": "TYR", "seq": 52, "ins": "B", "xyz": (18.0, 0.0, 0.0)},
+    ])
+    structure = read_structure(path)
+    assert [(r.seq_id, r.ins_code, r.name) for r in structure.residues] == [
+        (52, "", "GLY"), (52, "A", "SER"), (52, "B", "TYR")
+    ]
+    assert structure.by_seq_id()[52].name == "GLY"
+
+
+def test_an_insertion_coded_residue_does_not_stand_in_for_the_plain_number(write_atoms):
+    path = write_atoms("ab.pdb", [{"res": "SER", "seq": 52, "ins": "A", "xyz": (0.0, 0.0, 0.0)}])
+    assert 52 not in read_structure(path).by_seq_id()
+
+
+def test_mmcif_insertion_codes_keep_residues_apart(tmp_path):
+    columns = ("group_PDB", "id", "label_atom_id", "label_comp_id", "auth_asym_id",
+               "auth_seq_id", "pdbx_PDB_ins_code", "Cartn_x", "Cartn_y", "Cartn_z")
+    path = tmp_path / "ab.cif"
+    path.write_text(
+        "data_AB\n#\nloop_\n"
+        + "".join(f"_atom_site.{c}\n" for c in columns)
+        + "ATOM 1 CA GLY A 52 ? 0.000 0.000 0.000\n"
+        + "ATOM 2 CB SER A 52 A 9.000 0.000 0.000\n#\n",
+        encoding="utf-8",
+    )
+    structure = read_structure(path)
+    assert [(r.seq_id, r.ins_code) for r in structure.residues] == [(52, ""), (52, "A")]
+    assert structure.by_seq_id()[52].name == "GLY"

@@ -1,3 +1,47 @@
+## 2026-11-28 — five inputs that got a confident answer without support
+
+Behaviour change in the structure reader and in `geometry_signal`,
+`occupancy_signal` and `assess`. Each of these inputs was answered without any
+warning:
+
+- **A declared Na+, K+ or chloride cofactor was reported apo.** Those ions are on
+  the crystallisation-additive list, so the file looked empty. When a declared one
+  is in the file, `occupancy` is now `unavailable` ("declared ion present,
+  occupancy not assessed") and the label is no longer `apo_but_competent`. When it
+  is not in the file, the answer is unchanged.
+- **PTR, SEP and TPO were read as ligands.** The residue went missing and a
+  cofactor appeared. They are now read as polymer residues.
+- **Residues were keyed without the insertion code,** so 52 and 52A overwrote each
+  other. They are now separate, and a position that exists only as 52A does not
+  stand in for 52.
+- **Coordinate numbering was assumed to be the reference numbering.** The residue
+  at each annotated catalytic position is now compared with the reference
+  sequence. A difference, or a single annotated position with no residue in the
+  file, gives geometry `unevaluable` ("numbering or identity mismatch") and the
+  label `indeterminate`. This also applies to a deliberately mutated structure
+  assessed against the wild-type sequence. Protonation-state names (HID, HIE, CYX,
+  ASH and similar) are not treated as differences.
+- **A predicted model was recognised only from its header or file name.** The
+  annotation table may now carry a `coordinate_provenance` column
+  (`experimental`, `predicted`, or blank); what is declared wins over the hint,
+  and a declaration of `experimental` against a hint is named in the rationale.
+  An `active_state_supported` result with nothing declared now says so.
+
+Run output is unchanged byte for byte when none of these applies, with one stated
+exception: an `active_state_supported` result gains the sentence above and a
+`coordinate_provenance` field. `schema_version` stays 1.1; the field and the new
+signal values appear only where they apply. No command-line option was added.
+`describe` now lists the new column and what it accepts.
+
+Three existing tests gave coordinates whose residues differed from their own
+reference sequence; only their synthetic coordinates were changed. Suite: 154
+passing before, 188 after (34 new, on inputs built at test time).
+
+Not covered: other modified residues (for example KCX, CSO or phospho-Asp and
+phospho-His) are still read as ligands when written as HETATM; the identity check
+needs a reference sequence; sulfate, phosphate, bromide and iodide declared as
+cofactors are still treated as additives. Software checks do not prove biology.
+
 ## 2026-09-11 — absent density may not improve a geometry call
 
 Behaviour change in `geometry_signal` and `assign_label`, recorded here because it

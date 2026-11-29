@@ -86,3 +86,43 @@ def dispersed_triad():
         (9, "ASP", (30.0, 0.0, 0.0)),
         (14, "SER", (0.0, 30.0, 0.0)),
     ]
+
+
+@pytest.fixture
+def write_atoms(tmp_path):
+    """Build a PDB that can carry what `write_pdb` cannot.
+
+    Each entry is a dict: `res` (three-letter name), `seq`, `xyz`, and optionally
+    `record` ("ATOM" or "HETATM"), `ins` (insertion code), `chain`, and `atoms`
+    (atom names; default CA and CB, CA only for glycine).
+    """
+
+    def build(name, entries, *, header="HEADER    TEST\n"):
+        lines = [header]
+        serial = 1
+        for entry in entries:
+            res = entry["res"]
+            atoms = entry.get("atoms") or (("CA",) if res == "GLY" else ("CA", "CB"))
+            x, y, z = entry["xyz"]
+            for atom in atoms:
+                lines.append(
+                    f"{entry.get('record', 'ATOM'):<6}{serial:>5} {atom:<4}{res:>4} "
+                    f"{entry.get('chain', 'A')}{entry['seq']:>4}{entry.get('ins', ''):<1}   "
+                    f"{x:>8.3f}{y:>8.3f}{z:>8.3f}  1.00 50.00           C\n"
+                )
+                serial += 1
+        lines.append("END\n")
+        path = tmp_path / name
+        path.write_text("".join(lines), encoding="utf-8")
+        return path
+
+    return build
+
+
+@pytest.fixture
+def triad_entries():
+    return [
+        {"res": "HIS", "seq": 5, "xyz": (0.0, 0.0, 0.0)},
+        {"res": "ASP", "seq": 9, "xyz": (4.0, 0.0, 0.0)},
+        {"res": "SER", "seq": 14, "xyz": (2.0, 3.5, 0.0)},
+    ]

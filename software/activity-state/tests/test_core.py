@@ -1,9 +1,13 @@
 """The five signals, and the rules that turn them into a label."""
 from __future__ import annotations
 
+import json
+
 import pytest
 
+from actstate.cli import main
 from actstate.core import LABELS, ProteinRecord, assess
+from actstate.io import InputError, assessment_payload, read_annotation_table
 from actstate.structure import read_structure
 from conftest import TRIAD_ACT_SITE, sequence_with
 
@@ -197,11 +201,16 @@ def test_no_annotation_is_indeterminate_never_inactive():
     assert result.label == "indeterminate"
 
 
+def _degraded_triad(clustered_triad):
+    """The clustered triad as a reference with Ala at 5 and 9 would deposit it."""
+    return [(seq, "ALA" if seq in (5, 9) else name, xyz) for seq, name, xyz in clustered_triad]
+
+
 def test_a_disrupted_site_is_decisive_even_with_good_geometry(write_pdb, clustered_triad):
     record = ProteinRecord(
         accession="P", sequence=sequence_with(p5="A", p9="A"), act_site_raw=TRIAD_ACT_SITE
     )
-    structure = read_structure(write_pdb("x.pdb", clustered_triad))
+    structure = read_structure(write_pdb("x.pdb", _degraded_triad(clustered_triad)))
     # Rule 4: the disruption has to be established against an expected residue.
     # This test asserted the label from the residue set alone until 2026-09-02.
     result = assess(record, structure=structure, expected_residues={5: "H", 9: "D"})
@@ -217,7 +226,7 @@ def test_without_an_expected_residue_the_same_site_caps_at_indeterminate(
     record = ProteinRecord(
         accession="P", sequence=sequence_with(p5="A", p9="A"), act_site_raw=TRIAD_ACT_SITE
     )
-    structure = read_structure(write_pdb("x.pdb", clustered_triad))
+    structure = read_structure(write_pdb("x.pdb", _degraded_triad(clustered_triad)))
     result = assess(record, structure=structure)
     assert result.label == "indeterminate"
     assert result.signal("completeness").state == "contradicted"
@@ -321,3 +330,229 @@ def test_unparsed_features_are_surfaced_on_the_assessment():
         accession="P", sequence=sequence_with(), act_site_raw="ACT_SITE ?; ACT_SITE 5"
     )
     assert assess(record).unparsed_features == ("ACT_SITE ?",)
+
+
+# --- a declared ion that is also a buffer ion -----------------------------
+
+
+def _record(cofactor="", **kwargs):
+    return ProteinRecord(
+        accession="P",
+        sequence=kwargs.pop("sequence", sequence_with()),
+        act_site_raw=kwargs.pop("act_site_raw", TRIAD_ACT_SITE),
+        cofactor_raw="".join(f"COFACTOR: Name={name}; " for name in cofactor.split("|") if name),
+        **kwargs,
+    )
+
+
+def _ion(code, seq=901):
+    return {"res": code, "seq": seq, "xyz": (2.0, 1.5, 1.0), "record": "HETATM",
+            "atoms": (code,)}
+
+
+@pytest.mark.parametrize(
+    ("declared", "code"), [("Na(+)", "NA"), ("K(+)", "K"), ("chloride", "CL")]
+)
+def test_a_declared_buffer_ion_that_is_present_is_not_called_apo(
+    write_atoms, triad_entries, declared, code
+):
+    structure = read_structure(write_atoms("i.pdb", triad_entries + [_ion(code)]))
+    result = assess(_record(declared), structure=structure)
+    signal = result.signal("occupancy")
+    assert signal.state == "unavailable"
+    assert signal.detail.startswith("declared ion present, occupancy not assessed")
+    assert signal.values["declared_ions_present"] == [code]
+    assert result.label == "probable_active"
+
+
+def test_a_declared_ion_that_is_absent_is_still_apo(write_atoms, triad_entries):
+    # Sodium in the file is not the declared potassium.
+    structure = read_structure(write_atoms("i.pdb", triad_entries + [_ion("NA")]))
+    result = assess(_record("K(+)"), structure=structure)
+    assert result.signal("occupancy").state == "contradicted"
+    assert result.label == "apo_but_competent"
+
+
+def test_an_undeclared_buffer_ion_still_does_not_count(write_atoms, triad_entries):
+    structure = read_structure(write_atoms("i.pdb", triad_entries + [_ion("NA")]))
+    assert assess(_record("Zn(2+)"), structure=structure).signal("occupancy").state == "contradicted"
+
+
+def test_a_second_declared_cofactor_that_is_missing_is_named(write_atoms, triad_entries):
+    structure = read_structure(write_atoms("i.pdb", triad_entries + [_ion("K")]))
+    signal = assess(_record("K(+)|Zn(2+)"), structure=structure).signal("occupancy")
+    assert signal.state == "unavailable"
+    assert signal.values["declared_not_found"] == ["Zn(2+)"]
+    assert "Zn(2+)" in signal.detail
+
+
+def test_a_phospho_residue_does_not_become_a_phantom_cofactor(write_atoms, triad_entries):
+    entries = triad_entries[:2] + [
+        {"res": "SEP", "seq": 14, "xyz": (2.0, 3.5, 0.0), "record": "HETATM"}
+    ]
+    structure = read_structure(write_atoms("p.pdb", entries))
+    result = assess(_record("Zn(2+)"), structure=structure)
+    assert result.signal("geometry").state == "supported"
+    # Before: SEP counted as a cofactor group, so the missing zinc went unreported.
+    assert result.signal("occupancy").state == "contradicted"
+
+
+# --- numbering and identity are checked, not assumed -----------------------
+
+SUPPORT = {
+    "reference_comparison": {"reference": "0REF", "state": "active"},
+    "fold_state": {"state": "active_assembly"},
+}
+
+
+def test_a_structure_numbered_differently_is_unevaluable(write_atoms):
+    # Right positions, wrong residues: a mature- or construct-numbered file.
+    structure = read_structure(write_atoms("n.pdb", [
+        {"res": "ALA", "seq": 5, "xyz": (0.0, 0.0, 0.0)},
+        {"res": "LEU", "seq": 9, "xyz": (4.0, 0.0, 0.0)},
+        {"res": "GLY", "seq": 14, "xyz": (2.0, 3.5, 0.0)},
+    ]))
+    result = assess(_record(), structure=structure, **SUPPORT)
+    signal = result.signal("geometry")
+    assert signal.state == "unevaluable"
+    assert signal.detail.startswith("numbering or identity mismatch")
+    assert signal.values["identity_mismatch"] == {
+        "5": {"reference": "H", "coordinates": "ALA"},
+        "9": {"reference": "D", "coordinates": "LEU"},
+        "14": {"reference": "S", "coordinates": "GLY"},
+    }
+    assert "max_separation_angstrom" not in signal.values
+    assert result.label == "indeterminate"
+    assert result.rationale == signal.detail
+
+
+def test_one_mismatched_position_is_enough(write_atoms, triad_entries):
+    entries = triad_entries[:2] + [{"res": "ALA", "seq": 14, "xyz": (2.0, 3.5, 0.0)}]
+    structure = read_structure(write_atoms("m.pdb", entries))
+    result = assess(_record(), structure=structure)
+    assert result.signal("geometry").state == "unevaluable"
+    assert list(result.signal("geometry").values["identity_mismatch"]) == ["14"]
+    assert result.label == "indeterminate"
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"res": "LEU", "seq": 5, "xyz": (0.0, 0.0, 0.0)},   # wrong residue
+        {"res": "HIS", "seq": 6, "xyz": (0.0, 0.0, 0.0)},   # nothing at position 5
+    ],
+)
+def test_a_single_declared_position_is_checked_too(write_atoms, entry):
+    structure = read_structure(write_atoms("s.pdb", [entry]))
+    result = assess(_record(act_site_raw="ACT_SITE 5"), structure=structure, **SUPPORT)
+    assert result.signal("geometry").state == "unevaluable"
+    assert result.label == "indeterminate"
+
+
+def test_a_protonation_state_name_is_not_a_mismatch(write_atoms, triad_entries):
+    entries = [dict(triad_entries[0], res="HIE"), *triad_entries[1:]]
+    structure = read_structure(write_atoms("h.pdb", entries))
+    assert assess(_record(), structure=structure).signal("geometry").state == "supported"
+
+
+def test_one_matching_chain_is_enough_for_a_single_position(write_atoms):
+    structure = read_structure(write_atoms("c.pdb", [
+        {"res": "HIS", "seq": 5, "xyz": (0.0, 0.0, 0.0), "chain": "A"},
+        {"res": "LEU", "seq": 5, "xyz": (9.0, 0.0, 0.0), "chain": "B"},
+    ]))
+    result = assess(_record(act_site_raw="ACT_SITE 5"), structure=structure)
+    assert result.signal("geometry").state == "unevaluated"
+
+
+def test_a_position_present_only_with_an_insertion_code_is_unevaluable(
+    write_atoms, triad_entries
+):
+    entries = triad_entries[:2] + [
+        {"res": "SER", "seq": 14, "ins": "A", "xyz": (2.0, 3.5, 0.0)}
+    ]
+    structure = read_structure(write_atoms("ins.pdb", entries))
+    result = assess(_record(), structure=structure)
+    signal = result.signal("geometry")
+    assert signal.state == "unevaluable"
+    assert signal.values["insertion_coded_only"] == {"14": ["A"]}
+    assert "insertion code" in signal.detail
+    assert result.label == "indeterminate"
+
+
+# --- declared coordinate provenance ----------------------------------------
+
+
+def _triad_structure(write_atoms, triad_entries, header="HEADER    HYDROLASE\n"):
+    return read_structure(write_atoms("t.pdb", triad_entries, header=header))
+
+
+def test_a_declared_prediction_is_capped_without_any_header_hint(write_atoms, triad_entries):
+    structure = _triad_structure(write_atoms, triad_entries)
+    result = assess(
+        _record(coordinate_provenance="predicted"), structure=structure, **SUPPORT
+    )
+    assert result.label == "probable_active"
+    assert "declared predicted" in result.rationale
+    assert result.coordinate_provenance["declared"] == "predicted"
+
+
+def test_a_declaration_of_experimental_wins_over_a_header_hint_and_says_so(
+    write_atoms, triad_entries
+):
+    structure = _triad_structure(
+        write_atoms, triad_entries, header="REMARK   STARTING MODEL: ALPHAFOLD\n"
+    )
+    assert structure.is_predicted
+    result = assess(
+        _record(coordinate_provenance="experimental"), structure=structure, **SUPPORT
+    )
+    assert result.label == "active_state_supported"
+    assert result.coordinate_provenance["detected_hint"] == "header names AlphaFold"
+    assert "declared experimental" in result.rationale
+    assert "header names AlphaFold" in result.rationale
+
+
+def test_a_blank_declaration_is_reported_as_none_given(write_atoms, triad_entries):
+    structure = _triad_structure(write_atoms, triad_entries)
+    result = assess(_record(coordinate_provenance=""), structure=structure)
+    assert result.coordinate_provenance["declared"] is None
+    assert "no coordinate provenance was declared" in result.coordinate_provenance["note"]
+
+
+def test_the_strongest_label_says_when_no_provenance_was_declared(write_atoms, triad_entries):
+    structure = _triad_structure(write_atoms, triad_entries)
+    result = assess(_record(), structure=structure, **SUPPORT)
+    assert result.label == "active_state_supported"
+    assert "no coordinate provenance was declared" in result.rationale
+    assert result.coordinate_provenance["declared"] is None
+
+
+def test_without_a_declaration_other_results_carry_no_new_field(write_atoms, triad_entries):
+    structure = _triad_structure(write_atoms, triad_entries)
+    result = assess(_record(), structure=structure)
+    assert result.label == "probable_active"
+    assert result.coordinate_provenance is None
+    assert "coordinate_provenance" not in assessment_payload(result)
+
+
+def test_provenance_is_read_from_the_annotation_table(tmp_path, write_atoms, triad_entries):
+    structures = tmp_path / "structures"
+    structures.mkdir()
+    write_atoms("structures/P.pdb", triad_entries)
+    (tmp_path / "annotations.tsv").write_text(
+        "Entry\tSequence\tft_act_site\tcoordinate_provenance\n"
+        f"P\t{sequence_with()}\tACT_SITE 5; ACT_SITE 9; ACT_SITE 14\tPredicted\n",
+        encoding="utf-8",
+    )
+    out = tmp_path / "out"
+    assert main(["run", "--in", str(tmp_path), "--out", str(out)]) == 0
+    entry = json.loads((out / "ACTIVITY_STATE.json").read_text())["assessments"][0]
+    assert entry["coordinate_provenance"]["declared"] == "predicted"
+    assert "declared predicted" in entry["rationale"]
+
+
+def test_an_unknown_provenance_word_is_refused(tmp_path):
+    path = tmp_path / "annotations.tsv"
+    path.write_text("Entry\tcoordinate_provenance\nP\tx-ray\n", encoding="utf-8")
+    with pytest.raises(InputError, match="experimental"):
+        read_annotation_table(path)
