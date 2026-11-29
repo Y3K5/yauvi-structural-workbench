@@ -71,6 +71,9 @@ KNOWN_GROUPS = sorted(
 
 CONTESTED_GROUP_NAMES = frozenset(entry["group"] for entry in DEFAULT_CONTESTED_GROUPS)
 
+# The groups a query can belong to without the contested-group rule applying.
+UNCONTESTED_GROUPS = [group for group in KNOWN_GROUPS if group not in CONTESTED_GROUP_NAMES]
+
 # Thresholds used by the shipped campaign config, as the defaults to vary around.
 WHOLE_COVERAGE = 0.8
 SAME_FOLD_TM = 0.5
@@ -122,10 +125,10 @@ def hits(draw):
 
 
 @st.composite
-def queries(draw):
+def queries(draw, groups=KNOWN_GROUPS):
     return {
         "accession": draw(st.text(alphabet="ABCDEFGH0123456789", min_size=1, max_size=8)),
-        "mechanism_group": draw(st.sampled_from(KNOWN_GROUPS)),
+        "mechanism_group": draw(st.sampled_from(groups)),
     }
 
 
@@ -476,9 +479,19 @@ def test_sequence_evidence_only_enters_through_the_rbh_flag(query, hit, category
     assert CLAIM_STRENGTH[with_rbh] - CLAIM_STRENGTH[without] <= 1
 
 
-@given(queries(), hits(), categories)
+@given(
+    queries(groups=UNCONTESTED_GROUPS),
+    hits(),
+    st.just("domain_or_partial_match"),
+)
 def test_rbh_alone_never_promotes_a_partial_match_to_shared_function(query, hit, category):
-    """A reciprocal best hit on a partial structural match is not shared function."""
+    """A reciprocal best hit on a partial structural match is not shared function.
+
+    The inputs are drawn from the cases the property is about (a partial match,
+    an uncontested group) rather than drawn broadly and discarded: discarding
+    about four in five tripped Hypothesis's `filter_too_much` health check at
+    random. The `assume` lines below still state the preconditions.
+    """
     assume(category == "domain_or_partial_match")
     assume(norm_id(hit.get("target", "")) != query["accession"])
     group = query["mechanism_group"]
