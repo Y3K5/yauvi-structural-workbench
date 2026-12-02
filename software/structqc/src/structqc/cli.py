@@ -75,6 +75,21 @@ def main(argv=None) -> int:
     run = sub.add_parser("run")
     _add_inputs(run)
     run.add_argument("--out", required=True)
+    profile = sub.add_parser(
+        "profile",
+        description="Describe what kind of structure file this is, without judging it: "
+                    "write STRUCTURE_PROFILE.json, where each fact is detected from the file, "
+                    "declared by you, or unknown. Changes no other output.")
+    profile.add_argument("--structure", required=True)
+    profile.add_argument("--model", type=int, default=0)
+    profile.add_argument("--reference-fasta")
+    profile.add_argument("--provenance", help="declared provenance JSON, as for run")
+    profile.add_argument("--membrane-class", choices=["none", "alpha-helical", "beta-barrel", "unknown"],
+                         help="declared, never inferred")
+    profile.add_argument("--protein-family", help="declared, never inferred (for example ABL1)")
+    profile.add_argument("--numbering-scheme", help="declared numbering scheme of the reference sequence")
+    profile.add_argument("--signal-peptide-length", type=int, help="declared, never inferred")
+    profile.add_argument("--out", required=True, help="folder for STRUCTURE_PROFILE.json")
     args = parser.parse_args(argv)
     try:
         if args.command == "describe":
@@ -82,6 +97,15 @@ def main(argv=None) -> int:
             return 0
         if args.command == "fetch":
             print((files("structqc") / "sources.yaml").read_text(encoding="utf-8"), end="")
+            return 0
+        if args.command == "profile":
+            from .profile import profile_structure, write_profile
+            reference_id, sequence = read_fasta(args.reference_fasta)
+            write_profile(args.out, profile_structure(
+                args.structure, model_index=args.model, reference_sequence=sequence,
+                reference_id=reference_id, provenance=read_json(args.provenance),
+                membrane_class=args.membrane_class, protein_family=args.protein_family,
+                numbering_scheme=args.numbering_scheme, signal_peptide_length=args.signal_peptide_length))
             return 0
         document = _analysis(args)
         if args.command == "validate":

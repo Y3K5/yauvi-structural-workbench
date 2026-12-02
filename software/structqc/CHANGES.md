@@ -1,3 +1,20 @@
+## 2026-11-28 — `structqc profile`: say what kind of structure file this is
+
+- New read-only subcommand `structqc profile` (and `structqc.profile.profile_structure`)
+  writes `STRUCTURE_PROFILE.json`, schema 1.0
+  (`schemas/structure_profile.schema.json`, fields explained in
+  `schemas/structure_profile.md`). Each fact has a value, a source (`detected`, `declared`
+  or `unknown`) and its evidence; an unknown fact's value is null.
+- It reads the file with the same parser and residue selection as `structqc run`, and also
+  finds modified polymer residues that `structqc run` leaves out, saying how `run` handles
+  each one. Membrane class, protein family, numbering scheme and signal-peptide length are
+  recorded only when declared. Predicted-model markers come from the header, never the
+  file name.
+- `structqc run`, `validate`, `describe` and `fetch` are unchanged: their outputs are
+  byte-identical to before on synthetic stand-ins for every adopted invocation shape. Only
+  the top-level `structqc --help` lists the new subcommand. Software-tested on synthetic
+  structures only; software checks do not prove biology.
+
 ## 2026-11-27 — per-chain mapping, DNA/RNA residues and PAE size
 
 - New opt-in `--per-chain` (and `analyze(per_chain=True)`): the reference is aligned to each

@@ -252,10 +252,10 @@ options:
 Coordinate trust: completeness, provenance class, imported validation.
 
 ```
-usage: structqc [-h] {describe,validate,fetch,run} ...
+usage: structqc [-h] {describe,validate,fetch,run,profile} ...
 
 positional arguments:
-  {describe,validate,fetch,run}
+  {describe,validate,fetch,run,profile}
 
 options:
   -h, --help            show this help message and exit
@@ -337,6 +337,40 @@ options:
                         separately (one residue map and coverage figure per
                         chain); not with --chain
   --out OUT
+```
+
+### `structqc profile`
+
+```
+usage: structqc profile [-h] --structure STRUCTURE [--model MODEL]
+                        [--reference-fasta REFERENCE_FASTA]
+                        [--provenance PROVENANCE]
+                        [--membrane-class {none,alpha-helical,beta-barrel,unknown}]
+                        [--protein-family PROTEIN_FAMILY]
+                        [--numbering-scheme NUMBERING_SCHEME]
+                        [--signal-peptide-length SIGNAL_PEPTIDE_LENGTH] --out
+                        OUT
+
+Describe what kind of structure file this is, without judging it: write
+STRUCTURE_PROFILE.json, where each fact is detected from the file, declared by
+you, or unknown. Changes no other output.
+
+options:
+  -h, --help            show this help message and exit
+  --structure STRUCTURE
+  --model MODEL
+  --reference-fasta REFERENCE_FASTA
+  --provenance PROVENANCE
+                        declared provenance JSON, as for run
+  --membrane-class {none,alpha-helical,beta-barrel,unknown}
+                        declared, never inferred
+  --protein-family PROTEIN_FAMILY
+                        declared, never inferred (for example ABL1)
+  --numbering-scheme NUMBERING_SCHEME
+                        declared numbering scheme of the reference sequence
+  --signal-peptide-length SIGNAL_PEPTIDE_LENGTH
+                        declared, never inferred
+  --out OUT             folder for STRUCTURE_PROFILE.json
 ```
 
 
