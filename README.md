@@ -9,6 +9,36 @@ released, qualified, or peer-reviewed tool, and it is being prepared as a
 candidate for eventual submission to the Journal of Open Source Software. Read
 the status section below before relying on any output.
 
+## Modules at a glance
+
+The JOSS paper covers **six workflows plus StructPrep**. Everything else in this repository is
+experimental and outside the paper's claims. Software checks do not prove biology.
+
+Each worked example is a run on a public structure, with its PDB entry, outcome and limits. All of
+them are listed in [WORKED_EXAMPLES.md](yauvi-structural-workbench/docs/WORKED_EXAMPLES.md); they
+document usage, not accuracy.
+
+| Module | What it asks | In the paper? | One worked example |
+|---|---|---|---|
+| StructQC (`structqc`) | Can I trust these coordinates, and which residues do they cover? | Yes | PDB [2VB1](https://www.rcsb.org/structure/2VB1), hen egg-white lysozyme (quality-01) |
+| Membrane orientation (`memorient`) | How does this protein sit in a membrane, and what supports that? Research-only; no accuracy claim | Yes | PDB [2OMF](https://www.rcsb.org/structure/2OMF), the OmpF pore of *E. coli* (membrane-01) |
+| State Atlas (`state-atlas`) | Which known conformational state does this structure resemble? Qualified only inside its ABL-family panel | Yes | PDB [4AKE](https://www.rcsb.org/structure/4AKE) and [1AKE](https://www.rcsb.org/structure/1AKE), adenylate kinase open and closed (state-01) |
+| SiteContext (`site-context`, with `actstate`) | What evidence supports calling these residues a functional site? | Yes | PDB [1HEW](https://www.rcsb.org/structure/1HEW), hen lysozyme's two catalytic acids (functional-01) |
+| AssemblyContext (`assembly-context`) | Which chains touch each other in this assembly? | Yes | PDB [4HHB](https://www.rcsb.org/structure/4HHB), haemoglobin (assembly-01) |
+| SF-CSA (`sf-csa`) | Where do structure and sequence comparison agree or disagree? | Yes | PDB [1RX2](https://www.rcsb.org/structure/1RX2) and [1DRF](https://www.rcsb.org/structure/1DRF), bacterial and human DHFR (specificity-01) |
+| StructPrep (`structprep`) | Prepare coordinates for the other modules; it answers no scientific question itself | Yes, as infrastructure | none (infrastructure) |
+| MD Health (`md-health`) | Is a supplied GROMACS setup consistent, and what do the early run signals show? | No: experimental, outside the paper's claims | none |
+| Organism Orient (`bio-orient`) | Which declared sides, neighbours and recorded evidence apply in the protein's organism? | No: experimental, outside the paper's claims | none |
+| DockPrep (`dockprep`) | Build a checksum-bound docking job and refuse to guess missing inputs | No: experimental, outside the paper's claims | none |
+| PoseEvidence (`pose-evidence`) | What do imported docking poses show, with each engine's scores kept separate? | No: experimental, outside the paper's claims | none |
+| Phase 2c membrane path (`domain-orient`, alpha-helical) | Where is the membrane plane for a helical protein? An experimental estimate | No: experimental, outside the paper's claims; independent scientific review is open | none |
+
+**What we claim, as five separate claims.** JOSS eligibility, scientific qualification,
+software-test success, scientific execution and external research use are recorded separately, each
+with its own source and date, in [`RELEASE_STATUS.json`](yauvi-structural-workbench/RELEASE_STATUS.json)
+and [`QUALIFICATION_RECONCILIATION.json`](evidence/preparation-2026-09-20/QUALIFICATION_RECONCILIATION.json).
+No one of them stands for another, and the worked examples are none of the five.
+
 ## What this is
 
 Eleven installable Python packages covering eight structural-analysis workflows,
@@ -42,7 +72,7 @@ Region explorer is an additional experimental workflow within the existing Workb
 
 ## Current local verification
 
-`python tools/run_structural_workbench_tests.py` passed **963 tests, 13 skipped, 5 deselected**, with no failures or errors, on Linux x86_64 / Python 3.12.3. That is the current reviewer-suite count. It does not establish scientific qualification or independent reproduction.
+The most recent *recorded* reviewer-suite run, with its date, machine and counts, is [`OFFLINE_TESTS.json`](evidence/preparation-2026-09-20/OFFLINE_TESTS.json); it describes the September 2026 preparation build, not later changes. Run `python tools/run_structural_workbench_tests.py` for the count on your own machine. A passing test run does not establish scientific qualification or independent reproduction.
 
 Archived receipts from earlier builds remain in the tree. They describe those builds, and they are not the current suite count:
 

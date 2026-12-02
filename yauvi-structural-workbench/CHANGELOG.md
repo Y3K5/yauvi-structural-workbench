@@ -4,6 +4,8 @@
 
 ### Added
 
+- Generated worked-examples page (`docs/WORKED_EXAMPLES.md`): runs on public structures for the six paper workflows, including the one that could not obtain its input; README module table. These document usage, not accuracy; software checks do not prove biology.
+
 - Experimental Region explorer workflow in the normal Workbench: exact mapped regions, component/atom selection, conformer controls, labeled distances, source tracing, exports and evidence-only fallback.
 - Bundled synthetic region example and reusable, append-only review receipts plus explicitly allowlisted offline region replay. Recalculation and checksum verification remain separate.
 - General CCD lexical-identity regression tests; quoted component/atom identities are decoded using Gemmi without changing chemistry or coordinates.

@@ -111,6 +111,7 @@ python tools/verify_public_showcase.py
 - [Files and official sources](docs/files-and-sources.md)
 - [Scientific methods and limitations](docs/methods-and-limitations.md)
 - [Benchmarks and qualification](docs/benchmarks.md)
+- [Worked examples](docs/WORKED_EXAMPLES.md): runs on public structures for the six workflows; they document usage, not accuracy (what the paper covers is in the [module table](../README.md#modules-at-a-glance))
 - [Reproducibility](docs/reproducibility.md)
 - [Reviewer quickstart](docs/reviewer-quickstart.md)
 - [Code walkthrough](docs/code-walkthrough.md)
