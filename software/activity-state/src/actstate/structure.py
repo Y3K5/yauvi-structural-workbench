@@ -6,7 +6,8 @@ imported — and everything this module needs is a few fields at fixed columns.
 
 It reads what the activity-state signals actually use and nothing more:
 
-* per-residue identity and a representative side-chain coordinate
+* per-residue identity (with its insertion code) and a representative
+  side-chain coordinate
 * heteroatom groups, separated into solvent, likely cryoprotectant/buffer, and
   everything else
 * whether the coordinates are a prediction rather than an experiment
@@ -44,6 +45,13 @@ THREE_TO_ONE = {
     "TYR": "Y", "VAL": "V", "SEC": "U", "PYL": "O", "MSE": "M",
 }
 
+# Phosphorylated residues, written as HETATM in deposited files. They are part of
+# the chain: read as ligands, the residue goes missing and a cofactor appears.
+PHOSPHO_TO_ONE = {"SEP": "S", "TPO": "T", "PTR": "Y"}
+
+# Everything read as a polymer residue rather than a heteroatom group.
+POLYMER_TO_ONE = {**THREE_TO_ONE, **PHOSPHO_TO_ONE}
+
 
 class StructureError(RuntimeError):
     pass
@@ -61,10 +69,11 @@ class Residue:
     z: float
     atom_used: str        # 'CB', or 'CA' for glycine and truncated side chains
     b_factor: float = 0.0
+    ins_code: str = ""    # PDB insertion code ('A' in 52A); empty for a plain number
 
     @property
     def one_letter(self) -> str:
-        return THREE_TO_ONE.get(self.name.upper(), "X")
+        return POLYMER_TO_ONE.get(self.name.upper(), "X")
 
     def distance_to(self, other: "Residue") -> float:
         return sqrt(
@@ -106,9 +115,21 @@ class Structure:
     source_note: str = ""
 
     def by_seq_id(self, chain: str | None = None) -> dict[int, Residue]:
+        """Residues with a plain number. 52A is not residue 52 and is left out."""
         return {
-            r.seq_id: r for r in self.residues if chain is None or r.chain == chain
+            r.seq_id: r
+            for r in self.residues
+            if not r.ins_code and (chain is None or r.chain == chain)
         }
+
+    def insertion_codes(self, seq_id: int, chain: str | None = None) -> list[str]:
+        return sorted(
+            {
+                r.ins_code
+                for r in self.residues
+                if r.ins_code and r.seq_id == seq_id and (chain is None or r.chain == chain)
+            }
+        )
 
     def chains(self) -> tuple[str, ...]:
         return tuple(sorted({r.chain for r in self.residues}))
@@ -141,7 +162,7 @@ def _parse_pdb(text: str, *, identifier: str, path: Path) -> Structure:
     """Read ATOM/HETATM records at their fixed PDB columns."""
     # One representative atom per residue: CB where present, CA otherwise.
     # Glycine has no CB, and disordered side chains are often truncated to CA.
-    chosen: dict[tuple[str, int], Residue] = {}
+    chosen: dict[tuple[str, int, str], Residue] = {}
     het_atoms: dict[tuple[str, str, int], int] = {}
 
     for line in text.splitlines():
@@ -155,6 +176,7 @@ def _parse_pdb(text: str, *, identifier: str, path: Path) -> Structure:
             res_name = line[17:20].strip()
             chain = line[21:22].strip() or "A"
             seq_id = int(line[22:26])
+            ins_code = line[26:27].strip()
             x, y, z = float(line[30:38]), float(line[38:46]), float(line[46:54])
         except (ValueError, IndexError):
             continue
@@ -163,27 +185,29 @@ def _parse_pdb(text: str, *, identifier: str, path: Path) -> Structure:
         except (ValueError, IndexError):
             b_factor = 0.0
 
-        if record == "HETATM" and res_name.upper() not in THREE_TO_ONE:
+        if record == "HETATM" and res_name.upper() not in POLYMER_TO_ONE:
             key = (res_name, chain, seq_id)
             het_atoms[key] = het_atoms.get(key, 0) + 1
             continue
 
         if atom_name not in ("CB", "CA"):
             continue
-        key = (chain, seq_id)
+        key = (chain, seq_id, ins_code)
         existing = chosen.get(key)
         # CB wins; CA is only kept when no CB was seen.
         if existing is not None and existing.atom_used == "CB":
             continue
         chosen[key] = Residue(
             seq_id=seq_id, name=res_name, chain=chain,
-            x=x, y=y, z=z, atom_used=atom_name, b_factor=b_factor,
+            x=x, y=y, z=z, atom_used=atom_name, b_factor=b_factor, ins_code=ins_code,
         )
 
     predicted, note = _looks_predicted(text[:4000], path)
     return Structure(
         identifier=identifier,
-        residues=tuple(sorted(chosen.values(), key=lambda r: (r.chain, r.seq_id))),
+        residues=tuple(
+            sorted(chosen.values(), key=lambda r: (r.chain, r.seq_id, r.ins_code))
+        ),
         heteroatoms=tuple(
             Heteroatom(name=name, chain=chain, seq_id=seq_id, atom_count=count)
             for (name, chain, seq_id), count in sorted(het_atoms.items())
@@ -236,8 +260,9 @@ def _parse_mmcif(text: str, *, identifier: str, path: Path) -> Structure:
     seq_col = index.get("auth_seq_id", index.get("label_seq_id"))
     b_col = index.get("B_iso_or_equiv")
     model_col = index.get("pdbx_PDB_model_num")
+    ins_col = index.get("pdbx_PDB_ins_code")
 
-    chosen: dict[tuple[str, int], Residue] = {}
+    chosen: dict[tuple[str, int, str], Residue] = {}
     het_atoms: dict[tuple[str, str, int], int] = {}
     first_model: str | None = None
 
@@ -259,6 +284,9 @@ def _parse_mmcif(text: str, *, identifier: str, path: Path) -> Structure:
             if seq_raw in (".", "?"):
                 continue
             seq_id = int(seq_raw)
+            ins_code = fields[ins_col] if ins_col is not None else ""
+            if ins_code in (".", "?"):
+                ins_code = ""
             x = float(fields[index["Cartn_x"]])
             y = float(fields[index["Cartn_y"]])
             z = float(fields[index["Cartn_z"]])
@@ -271,25 +299,27 @@ def _parse_mmcif(text: str, *, identifier: str, path: Path) -> Structure:
             except (ValueError, IndexError):
                 b_factor = 0.0
 
-        if group == "HETATM" and res_name.upper() not in THREE_TO_ONE:
+        if group == "HETATM" and res_name.upper() not in POLYMER_TO_ONE:
             key = (res_name, chain, seq_id)
             het_atoms[key] = het_atoms.get(key, 0) + 1
             continue
         if atom_name not in ("CB", "CA"):
             continue
-        key = (chain, seq_id)
+        key = (chain, seq_id, ins_code)
         existing = chosen.get(key)
         if existing is not None and existing.atom_used == "CB":
             continue
         chosen[key] = Residue(
             seq_id=seq_id, name=res_name, chain=chain,
-            x=x, y=y, z=z, atom_used=atom_name, b_factor=b_factor,
+            x=x, y=y, z=z, atom_used=atom_name, b_factor=b_factor, ins_code=ins_code,
         )
 
     predicted, note = _looks_predicted(text[:4000], path)
     return Structure(
         identifier=identifier,
-        residues=tuple(sorted(chosen.values(), key=lambda r: (r.chain, r.seq_id))),
+        residues=tuple(
+            sorted(chosen.values(), key=lambda r: (r.chain, r.seq_id, r.ins_code))
+        ),
         heteroatoms=tuple(
             Heteroatom(name=name, chain=chain, seq_id=seq_id, atom_count=count)
             for (name, chain, seq_id), count in sorted(het_atoms.items())
