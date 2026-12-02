@@ -18,6 +18,12 @@ SCHEMA_VERSION = "1.0"
 SITE_TYPES = {"active_site", "binding_site", "metal_ligand", "disulfide", "other_site"}
 ROLES = {"nucleophile", "acid_base", "charge_relay", "metal_ligand", "unspecified"}
 WATER = {"HOH", "WAT", "DOD"}
+# Heavy-atom distance from a matched cofactor copy to the nearest annotated site residue with
+# coordinates. Generous on purpose: metal ligation is about 2-2.5 A and direct contacts about
+# 4 A, so 6 A also allows one bridging water or a second-shell annotation. It only decides
+# whether "observed_match" carries a warning; it never changes the state.
+COFACTOR_SITE_PROXIMITY_A = 6.0
+BACKBONE = ("N", "CA", "C")
 
 
 class InputError(RuntimeError):
@@ -91,6 +97,24 @@ def _structure_residues(model) -> dict[tuple[str, int, str], Any]:
     }
 
 
+def _modified_residues(model) -> dict[tuple[str, int, str], Any]:
+    """Modified polymer residues written as HETATM (for example MSE or SEP), by position.
+
+    Only groups carrying backbone N, CA and C qualify. They are consulted for a site only when
+    StructQC mapped that position and no ordinary residue has the same number, so everything
+    else (the hetero-group list, nearest-group distances) reads them exactly as before.
+    """
+    found: dict[tuple[str, int, str], list[Any]] = {}
+    for chain in model:
+        for residue in chain:
+            if residue.id[0] in (" ", "W") or residue.resname.upper() in WATER:
+                continue
+            if all(name in residue for name in BACKBONE):
+                key = (str(chain.id), int(residue.id[1]), str(residue.id[2]).strip())
+                found.setdefault(key, []).append(residue)
+    return {key: rows[0] for key, rows in found.items() if len(rows) == 1}
+
+
 def _heteroatoms(model) -> list[dict[str, Any]]:
     out = []
     for chain in model:
@@ -123,7 +147,38 @@ def _component_map(raw: Mapping[str, Any] | None) -> dict[str, set[str]]:
     return out
 
 
-def _cofactor_calls(declared: Iterable[Mapping[str, Any]], observed: list[dict[str, Any]], mapping: Mapping[str, set[str]]) -> list[dict[str, Any]]:
+def _site_proximity(components: set[str], observed: list[dict[str, Any]],
+                    located: list[tuple[int, Any]]) -> dict[str, Any]:
+    """Warning fields for an observed_match whose copies all lie away from the site.
+
+    Returns nothing when at least one matched copy is within COFACTOR_SITE_PROXIMITY_A of an
+    annotated site residue with coordinates, so such a call is written exactly as before.
+    """
+    if not located:
+        return {"site_proximity": "not_evaluable",
+                "site_proximity_detail": "no annotated site residue has coordinates; where the matched "
+                                         "component lies relative to the site was not assessed"}
+    best = None
+    for ligand in observed:
+        if ligand["component_id"] not in components:
+            continue
+        for position, residue in located:
+            distance = _distance(residue, ligand)
+            if distance is not None and (best is None or distance < best[0]):
+                best = (distance, position, ligand)
+    if best is None or best[0] <= COFACTOR_SITE_PROXIMITY_A:
+        return {}
+    distance, position, ligand = best
+    return {"site_proximity": "elsewhere_in_file", "site_proximity_cutoff_A": COFACTOR_SITE_PROXIMITY_A,
+            "nearest_site_distance_A": round(distance, 6), "nearest_site_position": position,
+            "nearest_copy": {"component_id": ligand["component_id"], "chain_id": ligand["chain_id"],
+                             "auth_seq_id": ligand["auth_seq_id"]},
+            "site_proximity_detail": f"every matched copy lies more than {COFACTOR_SITE_PROXIMITY_A} A from "
+                                     "the annotated site residues; presence in the file does not place it at the site"}
+
+
+def _cofactor_calls(declared: Iterable[Mapping[str, Any]], observed: list[dict[str, Any]], mapping: Mapping[str, set[str]],
+                    located: list[tuple[int, Any]] = ()) -> list[dict[str, Any]]:
     present = {str(item["component_id"]).upper() for item in observed}
     calls = []
     for item in declared:
@@ -138,8 +193,11 @@ def _cofactor_calls(declared: Iterable[Mapping[str, Any]], observed: list[dict[s
             state, detail = "observed_match", "observed component(s): " + ",".join(sorted(present & expected))
         else:
             state, detail = "not_observed", "expected component(s) not present: " + ",".join(sorted(expected))
-        calls.append({"name": str(item.get("name", "")), "component_id": component, "chebi": chebi,
-                      "state": state, "detail": detail})
+        call = {"name": str(item.get("name", "")), "component_id": component, "chebi": chebi,
+                "state": state, "detail": detail}
+        if state == "observed_match":
+            call.update(_site_proximity(present & expected, observed, list(located)))
+        calls.append(call)
     return calls
 
 
@@ -173,9 +231,11 @@ def analyze(
         raise InputError("StructQC manifest checksum does not match structure")
     model = _load_structure(structure_path)
     residue_lookup, sequence_map = _structure_residues(model), _mapping(manifest)
+    modified_lookup = _modified_residues(model)
     observed = _heteroatoms(model)
     sites: list[dict[str, Any]] = []
     representative: list[tuple[int, np.ndarray]] = []
+    located: list[tuple[int, Any]] = []
     for raw in annotations.get("sites", []):
         try:
             position = int(raw["position"])
@@ -193,19 +253,33 @@ def analyze(
         residue_record = mapped[0]
         key = (str(residue_record["chain_id"]), int(residue_record["auth_seq_id"]), str(residue_record.get("insertion_code", "")))
         residue = residue_lookup.get(key)
+        modified = None
+        if residue is None:
+            # StructQC maps a modified polymer residue (MSE, SEP, ...) under its parent letter, but
+            # the parser files it as a hetero group. Read it as the site residue it is.
+            candidate = modified_lookup.get(key)
+            declared_component = str(residue_record.get("chemical_component_id", "") or "").upper()
+            if candidate is not None and declared_component in ("", candidate.resname.upper()):
+                residue, modified = candidate, candidate.resname.upper()
         if residue is None:
             sites.append({"position": position, "type": site_type, "role": role, "state": "missing_coordinates",
                           "detail": "mapped residue is absent from parsed coordinates", "expected_residues": raw.get("expected_residues", [])})
             continue
         observed_aa = str(residue_record.get("one_letter", "X"))
         expected = sorted(str(x).upper() for x in raw.get("expected_residues", []))
+        seen = f"{observed_aa} (modified residue {modified})" if modified else observed_aa
         if expected:
             state = "role_compatible" if observed_aa in expected else "role_mismatch"
-            detail = f"observed {observed_aa}; expected one of {','.join(expected)} for declared role {role}"
+            detail = f"observed {seen}; expected one of {','.join(expected)} for declared role {role}"
         else:
             state, detail = "role_unresolved", f"role {role} has no declared residue expectation"
+        if modified:
+            detail += "; whether the modification preserves the role is not assessed"
+        located.append((position, residue))
         nearest = []
         for ligand in observed:
+            if modified and (ligand["chain_id"], ligand["auth_seq_id"], ligand["insertion_code"]) == key:
+                continue  # the site residue itself, not a neighbouring group
             distance = _distance(residue, ligand)
             if distance is not None:
                 nearest.append({"component_id": ligand["component_id"], "chain_id": ligand["chain_id"],
@@ -219,6 +293,7 @@ def analyze(
             "expected_residues": expected, "observed_residue": observed_aa,
             "chain_id": key[0], "auth_seq_id": key[1], "insertion_code": key[2],
             "nearest_heteroatoms": nearest[:5], "annotation_detail": str(raw.get("detail", "")),
+            **({"modified_component_id": modified} if modified else {}),
         })
     distances = [float(np.linalg.norm(a[1] - b[1])) for i, a in enumerate(representative) for b in representative[i + 1:]]
     pockets = _pockets(pocket_documents)
@@ -245,7 +320,7 @@ def analyze(
         "observed_heteroatoms": [
             {k: v for k, v in item.items() if k != "atoms"} for item in observed
         ],
-        "cofactors": _cofactor_calls(annotations.get("declared_cofactors", []), observed, _component_map(component_map)),
+        "cofactors": _cofactor_calls(annotations.get("declared_cofactors", []), observed, _component_map(component_map), located),
         "pockets": pockets,
         "missing_evidence": ["pocket_results"] if not pockets else [],
         "limitations": [
