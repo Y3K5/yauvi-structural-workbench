@@ -1,3 +1,21 @@
+## 2026-11-28 — an ensemble is no longer turned into extra chains
+
+`flatten_models` is on by default so that a biological assembly's repeated chain
+ids become unique. It applied to every multi-model file, so each model of an NMR
+ensemble came out as another chain, with only `chain_remap` to show it.
+
+Now a multi-model file whose models are different shapes of one molecule is
+refused (exit 2, nothing written) unless the policy has `"model": <number>` or
+`"model": "all"`. Assembly copies, where every distance within a chain is the
+same in each model, are flattened as before. An unflattened mmCIF ensemble is
+still accepted; an unflattened PDB ensemble is refused because its models would
+merge.
+
+Output for single-model files and assembly copies is unchanged byte for byte,
+and the `model` key appears in the recorded policy only when it is set. The
+command-line options and `describe` are unchanged. Checked on synthetic
+structures only.
+
 ## 2026-09-11 — mmCIF is read and written natively, and a chain label is not an entity label
 
 Capability change in `read_structure` and `write_outputs`, plus one mistake made and

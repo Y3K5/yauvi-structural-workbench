@@ -186,6 +186,7 @@ def cmd_get(args) -> int:
             filename=outcome.filename,
             origin=outcome.origin,
             version=outcome.version,
+            note=outcome.note,
         )
         print(
             f"  [ok]   {source_id}: {entry.filename} "
@@ -193,6 +194,8 @@ def cmd_get(args) -> int:
             + (f", release {entry.version}" if entry.version else "")
             + ")"
         )
+        if outcome.note:
+            print(f"  [note] {source_id}: {outcome.note}")
         _record_provenance(args.run_dir, entry)
 
     # Anything a human must acquire is reported here, in full, and never attempted.

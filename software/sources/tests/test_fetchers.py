@@ -143,6 +143,7 @@ def test_alphafold_resolves_the_url_from_the_api(fake_requests):
         _Response(json_data=[{"pdbUrl": "https://alphafold.ebi.ac.uk/files/AF-P1-F1-model_v6.pdb", "latestVersion": 6}])
     )
     fake_requests.queue.append(_Response(content=b"ATOM      1  N   MET A   1\n"))
+    fake_requests.queue.append(_Response(content=b">sp|P12345|X\nM\n"))  # the length check
     outcome = fetch_alphafold_model("P12345")
     assert outcome.ok
     assert outcome.filename == "AF-P12345-F1.pdb"
@@ -202,6 +203,7 @@ def test_uniprot_sequence_and_alphafold_pae_are_checked(fake_requests):
     assert fetch_uniprot_sequence("P69905").ok
     fake_requests.queue.append(_Response(json_data=[{"paeDocUrl": "https://alphafold.ebi.ac.uk/files/AF-P69905-F1-pae.json", "latestVersion": 6}]))
     fake_requests.queue.append(_Response(content=b'[{"predicted_aligned_error":[[0.0]]}]', json_data=[{"predicted_aligned_error": [[0.0]]}], url="https://alphafold.ebi.ac.uk/files/AF-P69905-F1-pae.json"))
+    fake_requests.queue.append(_Response(content=b">sp|P69905|HBA_HUMAN\nM\n"))  # the length check
     pae = fetch_alphafold_pae("P69905")
     assert pae.ok and pae.filename == "AF-P69905-F1-pae.json"
 
@@ -285,3 +287,143 @@ def test_real_uniprot_release_header_is_present():
     outcome = fetch_uniprot_proteome("UP000000625")
     assert outcome.ok, outcome.reason
     assert outcome.version, "UniProt stopped reporting its release header"
+
+
+# --- AlphaFold models that do not cover the requested protein -------------
+#
+# Synthetic replies only. The record field names are the ones the AlphaFold API
+# uses (uniprotAccession, modelEntityId, sequenceStart/uniprotStart and so on).
+
+
+def _model_pdb(residues: int) -> bytes:
+    return "".join(
+        f"ATOM  {i:>5}  CA  GLY A{i:>4}    {i * 3.8:8.3f}{0.0:8.3f}{0.0:8.3f}  1.00 90.00\n"
+        for i in range(1, residues + 1)
+    ).encode()
+
+
+def _fasta(residues: int) -> bytes:
+    return f">sp|P12345|SYNTH\n{'G' * residues}\n".encode()
+
+
+def _record(start=1, end=None, number=1, accession="P12345", **extra):
+    record = {"pdbUrl": f"https://alphafold.ebi.ac.uk/files/AF-{accession}-F{number}-model_v6.pdb",
+              "paeDocUrl": f"https://alphafold.ebi.ac.uk/files/AF-{accession}-F{number}-pae.json",
+              "uniprotAccession": accession, "modelEntityId": f"AF-{accession}-F{number}",
+              "latestVersion": 6, **extra}
+    if end is not None:
+        record.update(sequenceStart=start, sequenceEnd=end)
+    return record
+
+
+def _queue_model(fake, records, residues, length):
+    fake.queue.extend([_Response(json_data=records), _Response(content=_model_pdb(residues)),
+                       _Response(content=_fasta(length)) if length else _Response(status=404)])
+
+
+def _queue_pae(fake, records, residues, length):
+    matrix = [{"predicted_aligned_error": [[0.0] * residues for _ in range(residues)]}]
+    fake.queue.extend([_Response(json_data=records), _Response(content=b"[]", json_data=matrix),
+                       _Response(content=_fasta(length)) if length else _Response(status=404)])
+
+
+def test_a_full_length_model_keeps_its_name_and_says_nothing(fake_requests):
+    _queue_model(fake_requests, [_record(1, 50)], residues=50, length=50)
+    outcome = fetch_alphafold_model("P12345")
+    assert outcome.ok and outcome.filename == "AF-P12345-F1.pdb" and outcome.note == ""
+    assert fake_requests.calls[2]["url"] == "https://rest.uniprot.org/uniprotkb/P12345.fasta"
+
+
+def test_the_first_of_several_fragments_is_called_a_fragment(fake_requests):
+    records = [_record(1, 40, number=1), _record(21, 60, number=2)]
+    _queue_model(fake_requests, records, residues=40, length=60)
+    outcome = fetch_alphafold_model("P12345")
+    assert outcome.ok and outcome.filename == "AF-P12345-F1-fragment-1-40.pdb"
+    assert "fragment: this model holds 40 residues of the 60 of UniProt P12345" in outcome.note
+    assert "lists 2 models and only this one was fetched" in outcome.note
+
+
+def test_a_single_short_model_is_a_fragment_even_without_a_range(fake_requests):
+    _queue_model(fake_requests, [_record()], residues=40, length=60)
+    outcome = fetch_alphafold_model("P12345")
+    assert outcome.filename == "AF-P12345-F1-fragment.pdb"
+    assert "40 residues of the 60" in outcome.note
+
+
+def test_a_later_fragment_is_not_named_f1(fake_requests):
+    _queue_model(fake_requests, [_record(21, 60, number=2)], residues=40, length=60)
+    outcome = fetch_alphafold_model("P12345")
+    assert outcome.filename == "AF-P12345-F2-fragment-21-60.pdb"
+    assert "positions 21-60" in outcome.note
+
+
+def test_the_record_for_the_requested_accession_is_chosen(fake_requests):
+    records = [_record(1, 30, accession="P12345-2"), _record(1, 50)]
+    _queue_model(fake_requests, records, residues=50, length=50)
+    outcome = fetch_alphafold_model("P12345")
+    assert fake_requests.calls[1]["url"].endswith("/AF-P12345-F1-model_v6.pdb")
+    assert outcome.filename == "AF-P12345-F1.pdb" and outcome.note == ""
+
+
+def test_a_record_for_another_accession_is_named_in_the_note(fake_requests):
+    _queue_model(fake_requests, [_record(1, 50, accession="Q99999")], residues=50, length=50)
+    outcome = fetch_alphafold_model("P12345")
+    assert "for UniProt Q99999, not the requested P12345" in outcome.note
+
+
+def test_a_model_longer_than_the_sequence_is_noted(fake_requests):
+    _queue_model(fake_requests, [_record(1, 60)], residues=60, length=50)
+    outcome = fetch_alphafold_model("P12345")
+    assert outcome.filename == "AF-P12345-F1.pdb"
+    assert "built on a different sequence" in outcome.note
+
+
+def test_an_unavailable_sequence_is_reported_as_not_checked(fake_requests):
+    _queue_model(fake_requests, [_record(1, 50)], residues=50, length=None)
+    outcome = fetch_alphafold_model("P12345")
+    assert outcome.ok and outcome.filename == "AF-P12345-F1.pdb"
+    assert "was not checked" in outcome.note and "not_found" in outcome.note
+
+
+def test_a_range_that_starts_late_is_a_fragment_even_when_unchecked(fake_requests):
+    _queue_model(fake_requests, [_record(21, 60, number=2)], residues=40, length=None)
+    outcome = fetch_alphafold_model("P12345")
+    assert outcome.filename == "AF-P12345-F2-fragment-21-60.pdb"
+    assert "fragment" in outcome.note and "was not checked" in outcome.note
+
+
+def test_an_mmcif_reply_is_measured_by_the_record_range_not_by_columns(fake_requests):
+    cif = ("data_X\nloop_\n_atom_site.group_PDB\n_atom_site.id\n"
+           "ATOM 1\nATOM 2\n").encode()
+    fake_requests.queue.extend([_Response(json_data=[_record(1, 40)]), _Response(content=cif),
+                                _Response(content=_fasta(40))])
+    outcome = fetch_alphafold_model("P12345")
+    assert outcome.filename == "AF-P12345-F1.pdb" and outcome.note == ""
+
+
+def test_the_pae_of_a_fragment_is_named_and_noted_the_same_way(fake_requests):
+    _queue_pae(fake_requests, [_record(1, 40)], residues=40, length=60)
+    outcome = fetch_alphafold_pae("P12345")
+    assert outcome.ok and outcome.filename == "AF-P12345-F1-fragment-1-40-pae.json"
+    assert "40 residues of the 60" in outcome.note
+
+
+def test_the_pae_of_a_full_length_model_is_unchanged(fake_requests):
+    _queue_pae(fake_requests, [_record(1, 40)], residues=40, length=40)
+    outcome = fetch_alphafold_pae("P12345")
+    assert outcome.filename == "AF-P12345-F1-pae.json" and outcome.note == ""
+
+
+def test_the_note_is_printed_and_recorded_by_yauvi_fetch(fake_requests, tmp_path, capsys, monkeypatch):
+    from yauvi_sources.cli import main
+
+    manifest = tmp_path / "need.yaml"
+    manifest.write_text("schema_version: '1.0'\nmodule_id: synth\n"
+                        "requires:\n  - source_id: alphafold_db\n    role: model\n")
+    _queue_model(fake_requests, [_record(1, 40)], residues=40, length=60)
+    main(["--cache", str(tmp_path / "cache"), "get", "--for", "synth", "--manifest",
+          str(manifest), "--arg", "alphafold_db=P12345", "--no-probe"])
+    out = capsys.readouterr().out
+    assert "AF-P12345-F1-fragment-1-40.pdb" in out and "[note] alphafold_db: fragment" in out
+    recorded = (tmp_path / "cache" / "alphafold_db" / "MANIFEST.json").read_text()
+    assert "40 residues of the 60" in recorded

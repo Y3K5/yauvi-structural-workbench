@@ -16,7 +16,9 @@ import sys
 import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
-from structprep.core import InputError, prepare, write_outputs
+from structprep.cli import main
+from structprep.core import (InputError, default_policy, prepare, validate_policy,
+                             write_outputs)
 
 TAGS = """loop_
 _atom_site.group_PDB
@@ -202,3 +204,167 @@ def test_quoted_value_is_parsed_and_reemitted(tmp_path):
     assert "ZN A" in names
     write_outputs(result, tmp_path / "out")
     assert "'ZN A'" in (tmp_path / "out" / "PREPARED.cif").read_text()
+
+
+# --- more than one model: ensemble or biological assembly -----------------------
+#
+# Flattening turns each model into an extra chain. That is right for a biological
+# assembly and wrong for an NMR ensemble. The PDB cases are here rather than in
+# test_structprep.py because that file skips without unshipped coordinates.
+
+PEPTIDE = [("N", 1, 0.0, 0.0, 0.0), ("CA", 1, 1.46, 0.0, 0.0), ("C", 1, 2.0, 1.42, 0.0),
+           ("N", 2, 3.3, 1.55, 0.0), ("CA", 2, 3.97, 2.85, 0.0), ("C", 2, 5.47, 2.70, 0.4)]
+
+
+def _conformer(shift: float) -> list[tuple]:
+    """The same peptide in another shape: residue 2 swings by `shift` angstroms."""
+    return [(n, r, x, y, z + (shift * (i - 2) if r == 2 else 0.0))
+            for i, (n, r, x, y, z) in enumerate(PEPTIDE)]
+
+
+def _symmetry_copy(atoms: list[tuple]) -> list[tuple]:
+    """A twofold rotation and a translation: every internal distance is kept."""
+    return [(n, r, 30.0 - x, -y, z) for n, r, x, y, z in atoms]
+
+
+def _pdb_line(record, serial, name, resname, chain, resseq, x, y, z) -> str:
+    return (f"{record:<6}{serial:>5} {name:<4} {resname:>3} {chain}{resseq:>4}    "
+            f"{x:8.3f}{y:8.3f}{z:8.3f}  1.00 10.00")
+
+
+def _pdb_models(models: list[list[tuple]], *, method="SOLUTION NMR", extra=None) -> str:
+    out = [f"EXPDTA    {method}"] if method else []
+    for number, atoms in enumerate(models, start=1):
+        out.append(f"MODEL     {number:>4}")
+        for i, (name, resseq, x, y, z) in enumerate(atoms, start=1):
+            out.append(_pdb_line("ATOM", i, name, "ALA", "A", resseq, x, y, z))
+        out.extend((extra or {}).get(number, []))
+        out.append("ENDMDL")
+    return "\n".join(out) + "\nEND\n"
+
+
+def _cif_models(models: list[list[tuple]]) -> str:
+    rows, serial = [], 0
+    for number, atoms in enumerate(models, start=1):
+        for name, resseq, x, y, z in atoms:
+            serial += 1
+            rows.append(f"ATOM {serial} C {name} . ALA A 1 {resseq} ? {x:.3f} {y:.3f} "
+                        f"{z:.3f} 1.00 10.00 {resseq} ALA A {name} {number}")
+    return ("data_NMR\n#\n_exptl.method 'SOLUTION NMR'\n#\n" + TAGS
+            + "\n".join(rows) + "\n#\n")
+
+
+ENSEMBLE = [PEPTIDE, _conformer(0.4), _conformer(0.9)]
+ASSEMBLY_COPIES = [PEPTIDE, _symmetry_copy(PEPTIDE)]
+
+
+def _chains(path) -> list[str]:
+    return [l[21] for l in path.read_text().splitlines() if l.startswith("ATOM")]
+
+
+@pytest.mark.parametrize("name,text", [("nmr.pdb", _pdb_models(ENSEMBLE)),
+                                       ("nmr.cif", _cif_models(ENSEMBLE)),
+                                       ("undeclared.pdb", _pdb_models(ENSEMBLE, method=None))])
+def test_an_ensemble_is_refused_instead_of_becoming_extra_chains(tmp_path, name, text):
+    with pytest.raises(InputError, match="different shapes of the same molecule") as error:
+        prepare(write(tmp_path, text, name))
+    assert '{"model": 1}' in str(error.value) and '{"model": "all"}' in str(error.value)
+
+
+def test_asking_for_flattening_by_the_old_default_key_is_not_enough(tmp_path):
+    """default_policy() already says flatten_models, so it cannot count as asking."""
+    with pytest.raises(InputError, match="different shapes"):
+        prepare(write(tmp_path, _pdb_models(ENSEMBLE), "nmr.pdb"), default_policy())
+
+
+@pytest.mark.parametrize("command", ["validate", "run"])
+def test_the_command_exits_2_and_writes_nothing_for_an_ensemble(tmp_path, capsys, command):
+    path = write(tmp_path, _pdb_models(ENSEMBLE), "nmr.pdb")
+    extra = ["--out", str(tmp_path / "out")] if command == "run" else []
+    assert main([command, "--structure", str(path), *extra]) == 2
+    assert "different shapes" in capsys.readouterr().err
+    assert not (tmp_path / "out").exists()
+
+
+def test_a_chosen_model_is_the_only_one_kept(tmp_path):
+    path = write(tmp_path, _pdb_models(ENSEMBLE), "nmr.pdb")
+    result = prepare(path, {"model": 2})
+    write_outputs(result, tmp_path / "out")
+    atoms = [l for l in (tmp_path / "out" / "PREPARED.pdb").read_text().splitlines()
+             if l.startswith("ATOM")]
+    second = _pdb_models(ENSEMBLE).split("ENDMDL")[1]
+    assert len(atoms) == len(PEPTIDE) and all(line in second for line in atoms)
+    assert _chains(tmp_path / "out" / "PREPARED.pdb") == ["A"] * len(PEPTIDE)
+    record = json.loads((tmp_path / "out" / "PREPARATION.json").read_text())
+    assert record["chain_remap"] == {} and record["policy"]["model"] == 2
+    assert record["counts"]["models_in"] == 3
+    assert any("model 2 of 3 was kept" in w for w in record["warnings"])
+    removed = (tmp_path / "out" / "REMOVED.tsv").read_text()
+    assert "model 1 not selected (kept model 2)" in removed
+    assert "model 3 not selected (kept model 2)" in removed
+
+
+def test_contact_protection_looks_only_at_the_chosen_model(tmp_path):
+    """The glycerol of model 2 is far from model 2 and near model 1's coordinates."""
+    far = [(n, r, x + 40.0, y, z) for n, r, x, y, z in _conformer(0.4)]
+    gol = _pdb_line("HETATM", 90, "C1", "GOL", "A", 301, 1.46, 1.0, 0.0)
+    path = write(tmp_path, _pdb_models([PEPTIDE, far], extra={2: [gol]}), "two.pdb")
+    result = prepare(path, {"model": 2})
+    assert result["refusals"] == []
+    assert any(a["resname"] == "GOL" for a in result["removed"])
+
+
+def test_all_models_can_still_be_asked_for_as_separate_chains(tmp_path):
+    result = prepare(write(tmp_path, _pdb_models(ENSEMBLE), "nmr.pdb"), {"model": "all"})
+    write_outputs(result, tmp_path / "out")
+    assert sorted(set(_chains(tmp_path / "out" / "PREPARED.pdb"))) == ["A", "B", "C"]
+    assert any("not extra copies" in w for w in result["warnings"])
+
+
+def test_unflattened_mmcif_keeps_the_ensemble(tmp_path):
+    source = _cif_models(ENSEMBLE)
+    result = prepare(write(tmp_path, source, "nmr.cif"), {"flatten_models": False})
+    write_outputs(result, tmp_path / "out")
+    assert (tmp_path / "out" / "PREPARED.cif").read_text() == source
+
+
+@pytest.mark.parametrize("choice", [{}, {"model": "all"}])
+def test_unflattened_pdb_ensemble_is_refused_because_models_would_merge(tmp_path, choice):
+    path = write(tmp_path, _pdb_models(ENSEMBLE), "nmr.pdb")
+    with pytest.raises(InputError, match="merge into one model"):
+        prepare(path, {"flatten_models": False, **choice})
+
+
+def test_a_model_that_is_not_in_the_file_is_refused(tmp_path):
+    path = write(tmp_path, _pdb_models(ENSEMBLE), "nmr.pdb")
+    with pytest.raises(InputError, match="model 9 is not in the file; models present: 1, 2, 3"):
+        prepare(path, {"model": 9})
+
+
+@pytest.mark.parametrize("value", ["1", True, 1.5, "first"])
+def test_a_model_value_that_is_not_a_number_or_all_is_refused(value):
+    with pytest.raises(InputError, match="model number"):
+        validate_policy({"model": value})
+
+
+@pytest.mark.parametrize("method", ["X-RAY DIFFRACTION", "SOLUTION NMR", None])
+def test_assembly_copies_are_flattened_as_before(tmp_path, method):
+    """Rigid copies are an assembly whatever the method line says."""
+    text = _pdb_models(ASSEMBLY_COPIES, method=method)
+    result = prepare(write(tmp_path, text, "assembly.pdb"))
+    write_outputs(result, tmp_path / "out")
+    assert sorted(set(_chains(tmp_path / "out" / "PREPARED.pdb"))) == ["A", "B"]
+    record = json.loads((tmp_path / "out" / "PREPARATION.json").read_text())
+    assert record["warnings"] == [] and "model" not in record["policy"]
+
+
+def test_models_holding_different_molecules_are_left_as_before(tmp_path):
+    ligand_peptide = [(n, r + 100, x, y, z) for n, r, x, y, z in _conformer(0.9)]
+    path = write(tmp_path, _pdb_models([PEPTIDE, ligand_peptide], method=None), "two.pdb")
+    assert prepare(path)["counts"]["atoms_kept"] == 2 * len(PEPTIDE)
+
+
+def test_the_default_policy_records_no_model_key():
+    assert "model" not in default_policy()
+    assert "model" not in validate_policy({})
+    assert "model" not in validate_policy({"model": None})
