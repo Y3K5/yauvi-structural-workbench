@@ -16,7 +16,7 @@ from typing import Any, Iterable, Mapping
 import Bio
 import numpy as np
 import scipy
-from Bio.PDB import MMCIFIO, MMCIFParser, PDBIO, PDBParser
+from Bio.PDB import MMCIFParser, PDBIO, PDBParser
 from Bio.PDB.MMCIF2Dict import MMCIF2Dict
 from scipy.spatial import cKDTree
 
@@ -415,25 +415,46 @@ def _apply_frame(entity, origin: np.ndarray, basis: np.ndarray) -> None:
         atom.coord = np.asarray(atom.coord - origin, dtype=float) @ basis
 
 
+_FREESASA_CHAIN_NAMES = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+
+
 def _freesasa_document(entity: Any, path: Path, hetatm: bool = False) -> dict[str, Any]:
     binary = shutil.which("freesasa")
     if not binary:
         raise InputError("FreeSASA runtime is unavailable")
     chains = [entity] if getattr(entity, "level", "") == "C" else list(entity.get_chains())
-    chain_ids = {str(chain.id) for chain in chains}
-    use_cif = any(len(chain_id) > 1 for chain_id in chain_ids)
-    actual_path = path.with_suffix(".cif") if use_cif else path.with_suffix(".pdb")
-    writer = MMCIFIO() if use_cif else PDBIO()
+    chain_ids = [str(chain.id) for chain in chains]
+    # FreeSASA reads chain names from the PDB file's one-character column. Biopython's
+    # mmCIF writer omits the auth_comp_id/auth_atom_id columns FreeSASA 2.1.3 reads, so
+    # FreeSASA finds no atoms and aborts ("Assertion failed: (radii)"). Instead, give
+    # every chain a temporary one-character name, write PDB, and map the names back.
+    restore: dict[str, str] = {}
+    if any(len(chain_id) != 1 for chain_id in chain_ids):
+        if len(chain_ids) > len(_FREESASA_CHAIN_NAMES):
+            raise InputError(
+                f"FreeSASA surface needs one-character chain names; {len(chain_ids)} chains "
+                f"exceed the {len(_FREESASA_CHAIN_NAMES)} available"
+            )
+        for chain in chains:
+            chain.id = "\x00" + str(chain.id)  # two steps, so no temporary name collides
+        for chain, original, short in zip(chains, chain_ids, _FREESASA_CHAIN_NAMES):
+            chain.id = short
+            restore[short] = original
+    actual_path = path.with_suffix(".pdb")
+    writer = PDBIO()
     writer.set_structure(entity)
     writer.save(str(actual_path))
+    if restore:  # leave the caller's chain names as they were
+        for chain in chains:
+            chain.id = "\x00" + str(chain.id)
+        for chain, original in zip(chains, chain_ids):
+            chain.id = original
     try:
         arguments = [binary, "--format=json", "--depth=chain", "--n-threads=1"]
         if hetatm:
             # Only a named atom scope asks for this: the scope has already chosen the
             # atoms, so FreeSASA must read the HETATM records it kept.
             arguments.append("--hetatm")
-        if use_cif:
-            arguments.append("--cif")
         arguments.append(str(actual_path))
         process = subprocess.run(
             arguments,
@@ -455,6 +476,10 @@ def _freesasa_document(entity: Any, path: Path, hetatm: bool = False) -> dict[st
         raise InputError("FreeSASA did not return the expected JSON structure") from exc
     if not structures:
         raise InputError("FreeSASA returned no structure result")
+    if restore:
+        for structure in structures:
+            for row in structure.get("chains", []):
+                row["label"] = restore.get(str(row.get("label")), row.get("label"))
     return document
 
 

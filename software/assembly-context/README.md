@@ -23,8 +23,11 @@ By default AssemblyContext reads the first model of the assembly file and counts
 every atom except hydrogen as a possible contact, so waters, ligands, metals and
 ions count. Surface area uses what the SASA backend reads: the FreeSASA command
 line skips HETATM records and hydrogens, while the Biopython fallback uses every
-atom in the file. `complete` says only whether every expected chain is present;
-it does not count unresolved residues.
+atom in the file. FreeSASA always receives a PDB file: when a chain name is
+longer than one character (symmetry copies such as `A-2`), each chain gets a
+temporary one-letter name for that step and the real names are restored in the
+result; more than 62 chains is refused under FreeSASA. `complete` says only
+whether every expected chain is present; it does not count unresolved residues.
 
 These defaults are unchanged, so earlier results reproduce. When the assembly
 file holds more than one model, the result records `model_selection` and a

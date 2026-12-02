@@ -445,3 +445,70 @@ def test_new_options_parse_but_stay_out_of_help(capsys):
         main(["validate", "--manifest", "m", "--isolated", "i", "--assembly", "a", "--subject-chain", "A",
               "--relationship", "exact_protein", "--atom-scope", "protein"])
     assert refused.value.code == 2
+
+
+# --- Multi-letter chain names (A-2, A-3 ...) must reach FreeSASA as one-letter PDB names.
+
+def _renamed_mmcif(text: str, path: Path, names: dict[str, str]) -> None:
+    # The same coordinates as ``text``, written as mmCIF with chains renamed (e.g. B -> A-2),
+    # the way RCSB names symmetry copies in an expanded biological assembly.
+    gemmi = pytest.importorskip("gemmi")
+    structure = gemmi.read_pdb_string(text)
+    for chain in structure[0]:
+        chain.name = names.get(chain.name, chain.name)
+    structure.setup_entities()
+    structure.make_mmcif_document().write_file(str(path))
+
+
+def _multi_letter_case(tmp_path: Path):
+    # Chain order B, A-2 on purpose: the temporary one-letter names (A, B) collide with a real one.
+    isolated = tmp_path / "isolated.cif"; assembly = tmp_path / "assembly.cif"
+    _renamed_mmcif(pdb(30.0), isolated, {"A": "B", "B": "A-2"})
+    _renamed_mmcif(pdb(3.0), assembly, {"A": "B", "B": "A-2"})
+    manifest = {"subject": {"id": "Q"}, "coordinate": {"sha256": hashlib.sha256(isolated.read_bytes()).hexdigest()}}
+    return manifest, isolated, assembly
+
+
+def test_multi_letter_chain_names_are_sent_to_freesasa_as_one_letter_pdb(tmp_path: Path, monkeypatch):
+    log = tmp_path / "freesasa.log"
+    executable = tmp_path / "freesasa"
+    executable.write_text(
+        "#!/usr/bin/env python3\n"
+        "import json, pathlib, sys\n"
+        f"log = pathlib.Path({str(log)!r})\n"
+        "path = pathlib.Path(sys.argv[-1])\n"
+        "rows = [l for l in path.read_text().splitlines() if l.startswith(('ATOM', 'HETATM'))]\n"
+        "with log.open('a') as handle: handle.write(json.dumps([path.suffix, '--cif' in sys.argv, sorted({r[20:22] for r in rows})]) + '\\n')\n"
+        "area = {'ALA': 60.0, 'GLY': 90.0}\n"
+        "chains = {}\n"
+        "for r in rows: chains[r[21]] = area[r[17:20]]\n"
+        "print(json.dumps({'results':[{'structure':[{'area':{'total':sum(chains.values())},\n"
+        "  'chains':[{'label':k,'area':{'total':v}} for k, v in chains.items()]}]}]}))\n"
+    )
+    executable.chmod(0o755)
+    monkeypatch.setattr(core.shutil, "which", lambda name: str(executable) if name == "freesasa" else None)
+    manifest, isolated, assembly = _multi_letter_case(tmp_path)
+    document = analyze(manifest, isolated, assembly, subject_chain="A-2", relationship="exact_protein",
+                       expected_chains=["B", "A-2"])
+    calls = [json.loads(line) for line in log.read_text().splitlines()]
+    # Every FreeSASA call got a PDB file, no --cif, and one-letter chain names (column 21 blank).
+    assert calls and all(suffix == ".pdb" and not cif for suffix, cif, _ in calls)
+    assert all(name[0] == " " and name[1] != " " for _, _, names in calls for name in names)
+    # The subject A-2 is the GLY chain: 90 in the assembly, whatever temporary letter it was given.
+    assert document["methods"]["sasa"] == "freesasa_lee_richards_default_single_thread"
+    assert document["surface"]["subject_assembly_sasa_A2"] == 90.0
+
+
+@pytest.mark.skipif(core.shutil.which("freesasa") is None, reason="needs the real FreeSASA command line")
+def test_real_freesasa_gives_the_same_surface_for_multi_letter_chain_names(tmp_path: Path):
+    isolated = tmp_path / "isolated.pdb"; assembly = tmp_path / "assembly.pdb"
+    isolated.write_text(pdb(30.0)); assembly.write_text(pdb(3.0))
+    manifest = {"subject": {"id": "Q"}, "coordinate": {"sha256": hashlib.sha256(isolated.read_bytes()).hexdigest()}}
+    one_letter = analyze(manifest, isolated, assembly, subject_chain="B", relationship="exact_protein",
+                         expected_chains=["A", "B"])
+    multi_dir = tmp_path / "multi"; multi_dir.mkdir()
+    manifest2, isolated2, assembly2 = _multi_letter_case(multi_dir)
+    multi = analyze(manifest2, isolated2, assembly2, subject_chain="A-2", relationship="exact_protein",
+                    expected_chains=["B", "A-2"])
+    assert multi["methods"]["sasa"] == one_letter["methods"]["sasa"] == "freesasa_lee_richards_default_single_thread"
+    assert multi["surface"] == one_letter["surface"]
