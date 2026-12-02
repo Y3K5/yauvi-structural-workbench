@@ -43,6 +43,36 @@ SCHEMA_VERSION = "1.0"
 RELATIONSHIPS = {"exact_protein", "homolog_assembly", "architecture_analogy", "unresolved"}
 CONTACT_CUTOFF_A = 5.0
 
+# What counts as a contact or as surface. Leaving the choice out keeps the behaviour
+# every earlier result was produced with, and writes nothing new into the output.
+# Naming a scope, even "as_read", records it in config, methods and atom_selection.
+ATOM_SCOPES = {
+    "as_read": (
+        "contacts: every atom except hydrogen and deuterium, so waters, ligands, metals and ions "
+        "count; surface: every atom the SASA backend reads (the FreeSASA command line skips HETATM "
+        "records and hydrogens by default; Biopython uses every atom in the file)"
+    ),
+    "no_waters": (
+        "contacts and surface: every atom except hydrogen, deuterium and water; ligands, metals and "
+        "ions are kept"
+    ),
+    "polymer_only": (
+        "contacts and surface: amino-acid and nucleotide residues only (ATOM records, plus HETATM "
+        "residues whose name is a modified amino acid or nucleotide); no hydrogen, deuterium, water, "
+        "ligand, metal or ion"
+    ),
+}
+WATER_NAMES = frozenset({"HOH", "WAT", "H2O", "DOD", "D2O"})
+try:
+    from Bio.Data.PDBData import nucleic_letters_3to1_extended, protein_letters_3to1_extended
+
+    MODIFIED_POLYMER_NAMES = frozenset(protein_letters_3to1_extended) | frozenset(nucleic_letters_3to1_extended)
+except ImportError:  # pragma: no cover - Biopython older than 1.80
+    MODIFIED_POLYMER_NAMES = frozenset()
+PEPTIDE_BREAK_A = 2.0      # C(i)-N(i+1); a peptide bond is about 1.33 A
+NUCLEIC_BREAK_A = 2.0      # O3'(i)-P(i+1); a phosphodiester bond is about 1.6 A
+CA_BREAK_A = 4.2           # CA(i)-CA(i+1) when backbone C or N is absent; trans peptide about 3.8 A
+
 
 class InputError(RuntimeError):
     pass
@@ -78,7 +108,41 @@ def _load(path: Path):
         raise InputError(f"cannot parse {path.name}: {type(exc).__name__}: {exc}") from exc
 
 
-def _expanded_assembly(path: Path, assembly_id: str | None) -> tuple[Any, Any, dict[str, Any]]:
+def _model_number(model, position: int) -> int:
+    # The number written in the file (PDB MODEL, mmCIF pdbx_PDB_model_num). A file with
+    # no model records has one model, which Biopython numbers 0; call it model 1.
+    serial = getattr(model, "serial_num", None)
+    return int(serial) if serial else position + 1
+
+
+def _select_model(structure, first_model, path: Path, model_number: int | None) -> tuple[Any, int, dict[str, Any]]:
+    """Pick the model to read and describe the choice.
+
+    Without a declared model the first one is read, as before. The description is
+    written into the output only when the file holds more than one model or a model
+    was declared, so a single-model run is unchanged.
+    """
+    models = list(structure.get_models())
+    numbers = [_model_number(model, i) for i, model in enumerate(models)]
+    if model_number is None:
+        model, index = first_model, 0
+    else:
+        if model_number not in numbers:
+            raise InputError(
+                f"model {model_number} is not in {path.name}; models present: "
+                + ", ".join(str(n) for n in numbers)
+            )
+        index = numbers.index(model_number)
+        model = models[index]
+    record = {
+        "model_count": len(models),
+        "selected_model": numbers[index],
+        "selection": "first_model_by_default" if model_number is None else "declared",
+    }
+    return model, index, record
+
+
+def _expanded_assembly(path: Path, assembly_id: str | None, model_number: int | None = None) -> tuple[Any, Any, dict[str, Any]]:
     """Load coordinates and apply a declared mmCIF biological-assembly recipe.
 
     Deposited biological-assembly files are often already expanded.  We retain
@@ -86,7 +150,8 @@ def _expanded_assembly(path: Path, assembly_id: str | None) -> tuple[Any, Any, d
     atom or chain count.  An asymmetric unit with a non-trivial recipe is
     expanded with deterministic ``AddNumber`` copy names (A1, A2, ...).
     """
-    structure, model = _load(path)
+    structure, first_model = _load(path)
+    model, model_index, model_record = _select_model(structure, first_model, path, model_number)
     result = {
         "operator_backend": "not_required",
         "operator_state": "not_declared",
@@ -97,6 +162,8 @@ def _expanded_assembly(path: Path, assembly_id: str | None) -> tuple[Any, Any, d
             {"copy_chain_id": str(chain.id), "source_chain_id": str(chain.id), "copy_index": 1}
             for chain in model
         ],
+        # Private hand-over to analyze(), which removes it before anything is written.
+        "_model_selection": model_record,
     }
     if not path.name.lower().endswith((".cif", ".mmcif")):
         return structure, model, result
@@ -109,6 +176,9 @@ def _expanded_assembly(path: Path, assembly_id: str | None) -> tuple[Any, Any, d
         import gemmi  # type: ignore
 
         gemmi_structure = gemmi.read_structure(str(path), merge_chain_parts=True)
+        if model_index >= len(gemmi_structure):
+            raise InputError(f"Gemmi reads fewer models than Biopython in {path.name}")
+        gemmi_model = gemmi_structure[model_index]
         assemblies = list(gemmi_structure.assemblies)
         if not assemblies:
             result["operator_backend"] = "gemmi"
@@ -125,11 +195,11 @@ def _expanded_assembly(path: Path, assembly_id: str | None) -> tuple[Any, Any, d
         else:
             raise InputError("mmCIF declares multiple biological assemblies; select assembly_id explicitly")
         expanded = gemmi.make_assembly(
-            selected, gemmi_structure[0], gemmi.HowToNameCopiedChain.AddNumber
+            selected, gemmi_model, gemmi.HowToNameCopiedChain.AddNumber
         )
-        before_atoms = int(gemmi_structure[0].count_atom_sites())
+        before_atoms = int(gemmi_model.count_atom_sites())
         after_atoms = int(expanded.count_atom_sites())
-        before_chains = len(list(gemmi_structure[0]))
+        before_chains = len(list(gemmi_model))
         after_chains = len(list(expanded))
         result.update({
             "operator_backend": "gemmi",
@@ -207,6 +277,70 @@ def _heavy_atoms(chain) -> list[Any]:
     return [a for a in chain.get_atoms() if str(getattr(a, "element", "")).upper() not in {"H", "D"}]
 
 
+def _is_hydrogen(atom) -> bool:
+    return str(getattr(atom, "element", "")).upper() in {"H", "D"}
+
+
+def _residue_class(residue) -> str:
+    """water, polymer, or ligand_or_ion, from the record type and the residue name."""
+    flag = str(residue.id[0])
+    name = str(residue.resname).strip().upper()
+    if flag == "W" or name in WATER_NAMES:
+        return "water"
+    if flag == " " or name in MODIFIED_POLYMER_NAMES:
+        return "polymer"
+    return "ligand_or_ion"
+
+
+def _scope_keeps_residue(residue, scope: str) -> bool:
+    kind = _residue_class(residue)
+    if scope == "no_waters":
+        return kind != "water"
+    if scope == "polymer_only":
+        return kind == "polymer"
+    return True
+
+
+def _scoped_atoms(chain, scope: str | None) -> list[Any]:
+    if scope in (None, "as_read"):
+        return _heavy_atoms(chain)
+    return [a for a in chain.get_atoms() if not _is_hydrogen(a) and _scope_keeps_residue(a.get_parent(), scope)]
+
+
+def _scoped_copy(entity, scope: str):
+    """A deep copy holding only the atoms the scope keeps (no hydrogen in any named scope)."""
+    clone = copy.deepcopy(entity)
+    for residue in list(clone.get_residues()):
+        parent = residue.get_parent()
+        if not _scope_keeps_residue(residue, scope):
+            parent.detach_child(residue.id)
+            continue
+        for atom in list(residue):
+            if _is_hydrogen(atom):
+                residue.detach_child(atom.id)
+        if len(residue) == 0:
+            parent.detach_child(residue.id)
+    return clone
+
+
+def _atom_selection_record(model, scope: str) -> dict[str, Any]:
+    removed = {"hydrogen": 0, "water": 0, "ligand_or_ion": 0}
+    kept = 0
+    for atom in model.get_atoms():
+        residue = atom.get_parent()
+        if scope != "as_read" and not _scope_keeps_residue(residue, scope):
+            removed[_residue_class(residue)] += 1
+        elif _is_hydrogen(atom):
+            removed["hydrogen"] += 1
+        else:
+            kept += 1
+    note = ("as_read keeps today's selection: hydrogens are left out of contacts only, and the "
+            "surface backend decides what it reads" if scope == "as_read" else
+            "the same atoms are used for contacts and for both surface calculations")
+    return {"scope": scope, "rule": ATOM_SCOPES[scope], "assembly_atoms_kept_for_contacts": kept,
+            "assembly_atoms_left_out_of_contacts": removed, "note": note}
+
+
 def _residue_key(atom) -> tuple[str, int, str, str]:
     residue = atom.get_parent()
     chain = residue.get_parent()
@@ -281,7 +415,7 @@ def _apply_frame(entity, origin: np.ndarray, basis: np.ndarray) -> None:
         atom.coord = np.asarray(atom.coord - origin, dtype=float) @ basis
 
 
-def _freesasa_document(entity: Any, path: Path) -> dict[str, Any]:
+def _freesasa_document(entity: Any, path: Path, hetatm: bool = False) -> dict[str, Any]:
     binary = shutil.which("freesasa")
     if not binary:
         raise InputError("FreeSASA runtime is unavailable")
@@ -294,6 +428,10 @@ def _freesasa_document(entity: Any, path: Path) -> dict[str, Any]:
     writer.save(str(actual_path))
     try:
         arguments = [binary, "--format=json", "--depth=chain", "--n-threads=1"]
+        if hetatm:
+            # Only a named atom scope asks for this: the scope has already chosen the
+            # atoms, so FreeSASA must read the HETATM records it kept.
+            arguments.append("--hetatm")
         if use_cif:
             arguments.append("--cif")
         arguments.append(str(actual_path))
@@ -341,11 +479,42 @@ def _freesasa_chain(document: Mapping[str, Any], chain_id: str) -> float:
         raise InputError(f"FreeSASA JSON lacks subject chain {chain_id!r}") from exc
 
 
-def _sasa(chain, model, backend="auto") -> tuple[float, float, str]:
+def _scoped_sasa(chain, model, backend: str, scope: str) -> tuple[float, float, str]:
+    isolated = _scoped_copy(chain, scope)
+    assembly = _scoped_copy(model, scope)
+    if chain.id not in assembly or not list(assembly[chain.id].get_atoms()):
+        raise InputError(f"atom scope {scope!r} leaves no atoms in subject chain {chain.id!r}")
+    if backend != "biopython" and shutil.which("freesasa"):
+        hetatm = any(str(r.id[0]) != " " for r in assembly.get_residues())
+        with tempfile.TemporaryDirectory(prefix="yauvi-freesasa-") as temp_dir:
+            isolated_doc = _freesasa_document(isolated, Path(temp_dir) / "isolated.pdb", hetatm)
+            assembly_doc = _freesasa_document(assembly, Path(temp_dir) / "assembly.pdb", hetatm)
+        return (
+            _freesasa_total(isolated_doc),
+            _freesasa_chain(assembly_doc, str(chain.id)),
+            "freesasa_lee_richards_default_single_thread",
+        )
+    try:
+        origin, basis = _canonical_sasa_frame(assembly)
+        _apply_frame(isolated, origin, basis)
+        _apply_frame(assembly, origin, basis)
+        sr = ShrakeRupley(n_points=240)
+        sr.compute(isolated, level="R")
+        isolated_sasa = sum(float(getattr(r, "sasa", 0.0)) for r in isolated.get_residues())
+        sr.compute(assembly, level="R")
+        assembly_sasa = sum(float(getattr(r, "sasa", 0.0)) for r in assembly[chain.id].get_residues())
+        return isolated_sasa, assembly_sasa, "biopython_shrake_rupley_240_canonical_frame"
+    except Exception as exc:
+        raise InputError(f"SASA calculation failed: {type(exc).__name__}: {exc}") from exc
+
+
+def _sasa(chain, model, backend="auto", scope: str | None = None) -> tuple[float, float, str]:
     if backend not in {"auto", "freesasa", "biopython"}:
         raise InputError("Unknown SASA backend")
     if backend == "freesasa" and not shutil.which("freesasa"):
         raise InputError("Requested FreeSASA runtime is unavailable")
+    if scope not in (None, "as_read"):
+        return _scoped_sasa(chain, model, backend, scope)
     if backend != "biopython" and shutil.which("freesasa"):
         with tempfile.TemporaryDirectory(prefix="yauvi-freesasa-") as temp_dir:
             isolated_doc = _freesasa_document(copy.deepcopy(chain), Path(temp_dir) / "isolated.pdb")
@@ -372,14 +541,168 @@ def _sasa(chain, model, backend="auto") -> tuple[float, float, str]:
         raise InputError(f"SASA calculation failed: {type(exc).__name__}: {exc}") from exc
 
 
+def _atom_distance(left, right, name_left: str, name_right: str) -> float | None:
+    if name_left in left and name_right in right:
+        return float(np.linalg.norm(np.asarray(left[name_left].coord, dtype=float)
+                                    - np.asarray(right[name_right].coord, dtype=float)))
+    return None
+
+
+def _chain_breaks(chain) -> list[dict[str, Any]]:
+    residues = [r for r in chain if _residue_class(r) == "polymer"]
+    breaks = []
+    for left, right in zip(residues, residues[1:]):
+        for atoms, limit in ((("C", "N"), PEPTIDE_BREAK_A), (("O3'", "P"), NUCLEIC_BREAK_A), (("CA", "CA"), CA_BREAK_A)):
+            distance = _atom_distance(left, right, *atoms)
+            if distance is not None:
+                break
+        else:
+            continue  # no shared backbone atom pair: the link cannot be checked
+        if distance <= limit:
+            continue
+        gap = int(right.id[1]) - int(left.id[1]) - 1
+        breaks.append({
+            "chain_id": str(chain.id),
+            "after": [int(left.id[1]), str(left.id[2]).strip(), str(left.resname)],
+            "before": [int(right.id[1]), str(right.id[2]).strip(), str(right.resname)],
+            "atoms": "-".join(atoms), "distance_A": round(distance, 3),
+            "numbering_gap": gap if gap > 0 else None,
+        })
+    return breaks
+
+
+def _declared_unobserved(path: Path, model_number: int) -> tuple[str, list[tuple[str, int, str, str]]]:
+    """Unobserved polymer residues the file itself declares, for the selected model."""
+    rows: list[tuple[str, int, str, str]] = []
+    if path.name.lower().endswith((".cif", ".mmcif")):
+        try:
+            doc = MMCIF2Dict(str(path))
+        except Exception:
+            return "unreadable", rows
+        prefix = "_pdbx_unobs_or_zero_occ_residues."
+        if prefix + "auth_seq_id" not in doc:
+            return "not_declared_in_file", rows
+        count = len(_as_list(doc[prefix + "auth_seq_id"]))
+
+        def column(name: str, default: str = "") -> list[str]:
+            values = _as_list(doc.get(prefix + name))
+            return values if len(values) == count else [default] * count
+
+        for chain, seq, icode, name, polymer, occupancy, model in zip(
+                column("auth_asym_id"), column("auth_seq_id"), column("PDB_ins_code", "?"),
+                column("auth_comp_id"), column("polymer_flag", "Y"), column("occupancy_flag", "1"),
+                column("PDB_model_num", str(model_number))):
+            if polymer.upper() != "Y" or occupancy != "1" or not seq.lstrip("-").isdigit():
+                continue
+            if model.isdigit() and int(model) != model_number:
+                continue
+            rows.append((chain, int(seq), "" if icode in {"?", "."} else icode, name))
+        return "mmcif_pdbx_unobs_or_zero_occ_residues", rows
+    pattern = re.compile(r"^REMARK 465 +(?:(\d+) +)?([A-Z0-9]{1,3}) +(\S) +(-?\d+)([A-Z]?) *$")
+    seen_header = False
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return "unreadable", rows
+    for line in lines:
+        if not line.startswith("REMARK 465"):
+            continue
+        if "RES C SSSEQI" in line:
+            seen_header = True
+            continue
+        match = pattern.match(line.rstrip())
+        if seen_header and match:
+            model, name, chain, seq, icode = match.groups()
+            if model and int(model) != model_number:
+                continue
+            rows.append((chain, int(seq), icode, name))
+    return ("pdb_remark_465" if seen_header else "not_declared_in_file"), rows
+
+
+def _unresolved_report(path: Path, model, operator_record: Mapping[str, Any], model_number: int,
+                       minimum: Mapping[tuple, float]) -> tuple[dict[str, Any], list[str]]:
+    interface = {(k[0], k[1], k[2]) for pair in minimum for k in pair}
+    breaks = [row for chain in model for row in _chain_breaks(chain)]
+    for row in breaks:
+        row["at_interface"] = any((row["chain_id"], row[side][0], row[side][1]) in interface for side in ("after", "before"))
+    source, declared = _declared_unobserved(path, model_number)
+    copies: dict[str, list[str]] = {}
+    for row in operator_record.get("chain_copies", []):
+        copies.setdefault(str(row["source_chain_id"]), []).append(str(row["copy_chain_id"]))
+    resolved = {
+        str(chain.id): sorted((int(r.id[1]), str(r.id[2]).strip()) for r in chain if _residue_class(r) == "polymer")
+        for chain in model
+    }
+    stretches = []
+    for source_chain in sorted({row[0] for row in declared}):
+        listed = sorted((seq, icode) for chain, seq, icode, _name in declared if chain == source_chain)
+        groups: list[list[tuple[int, str]]] = []
+        for item in listed:
+            if groups and item[0] - groups[-1][-1][0] <= 1:
+                groups[-1].append(item)
+            else:
+                groups.append([item])
+        for chain_id in copies.get(source_chain, [source_chain]):
+            present = resolved.get(chain_id, [])
+            for group in groups:
+                before = [r for r in present if r < group[0]]
+                after = [r for r in present if r > group[-1]]
+                flank = ([before[-1]] if before else []) + ([after[0]] if after else [])
+                stretches.append({
+                    "chain_id": chain_id, "first": list(group[0]), "last": list(group[-1]),
+                    "residue_count": len(group),
+                    "flanking_resolved": [list(r) for r in flank],
+                    "at_interface": any((chain_id, r[0], r[1]) in interface for r in flank),
+                })
+    at_breaks = sum(1 for row in breaks if row["at_interface"])
+    at_declared = sum(1 for row in stretches if row["at_interface"])
+    report = {
+        "rule": (
+            "a chain break is a gap between consecutive polymer residues longer than "
+            f"{PEPTIDE_BREAK_A} A (C-N), {NUCLEIC_BREAK_A} A (O3'-P) or {CA_BREAK_A} A (CA-CA); a declared "
+            "stretch is a run of unobserved polymer residues the file lists; either is at the interface "
+            "when a resolved residue next to it has an interface contact"
+        ),
+        "chain_breaks": breaks,
+        "declared_unobserved": {"source": source, "stretches": stretches},
+        "at_interface": {"chain_breaks": at_breaks, "declared_stretches": at_declared},
+        "complete_counts_chains_only": True,
+        "note": ("'complete' says only whether every expected chain is present; it does not count "
+                 "unresolved residues. Unobserved terminal residues are found only when the file "
+                 "declares them."),
+    }
+    warnings = []
+    if at_breaks or at_declared:
+        warnings.append(
+            f"{at_breaks} chain break(s) and {at_declared} declared unobserved stretch(es) sit next to "
+            "interface residues; contacts and burial there are lower bounds, and 'complete' does not "
+            "count them"
+        )
+    return report, warnings
+
+
 def analyze(
     manifest: Mapping[str, Any], isolated_path: str | Path, assembly_path: str | Path, *,
     subject_chain: str, relationship: str, reference_id: str = "", assembly_id: str | None = None,
     expected_chains: Iterable[str] = (), contact_cutoff_A: float = CONTACT_CUTOFF_A,
-    sasa_backend: str = "auto",
+    sasa_backend: str = "auto", model: int | None = None, atom_scope: str | None = None,
+    report_unresolved: bool = False,
 ) -> dict[str, Any]:
+    """Contacts, burial and stoichiometry of one chain in a declared assembly.
+
+    The three keywords after ``sasa_backend`` are opt-in. Left at their defaults the
+    result is the same, byte for byte, as before they existed: the first model is
+    read (a file with more than one model gains a ``model_selection`` record and a
+    warning), every non-hydrogen atom counts as a contact, and no unresolved-residue
+    report is made. ``model`` picks a model by the number written in the file;
+    ``atom_scope`` names what counts as contact and surface (``ATOM_SCOPES``);
+    ``report_unresolved`` adds ``unresolved_residues``. Each choice made is named in
+    the output.
+    """
     if relationship not in RELATIONSHIPS:
         raise InputError(f"relationship must be one of {sorted(RELATIONSHIPS)}")
+    if atom_scope is not None and atom_scope not in ATOM_SCOPES:
+        raise InputError(f"atom_scope must be one of {sorted(ATOM_SCOPES)}")
     isolated, assembly = Path(isolated_path), Path(assembly_path)
     if not isolated.is_file() or not assembly.is_file():
         raise InputError("isolated and assembly coordinate files are both required")
@@ -388,7 +711,9 @@ def analyze(
     if not expected_digest or expected_digest != actual_digest:
         raise InputError("StructQC manifest checksum does not match isolated coordinates")
     _isolated_structure, _isolated_model = _load(isolated)
-    _assembly_structure, model, operator_record = _expanded_assembly(assembly, assembly_id)
+    model_number = model
+    _assembly_structure, model, operator_record = _expanded_assembly(assembly, assembly_id, model_number)
+    model_selection = operator_record.pop("_model_selection")
     chains = sorted(str(c.id) for c in model)
     resolved_subject_chain = subject_chain
     if resolved_subject_chain not in chains and operator_record["operator_state"] == "applied":
@@ -404,12 +729,13 @@ def analyze(
     metadata["operator_application"] = operator_record
     subject = model[resolved_subject_chain]
     partners = [c for c in model if str(c.id) != resolved_subject_chain]
-    pairs, geometry_method = _contacts(_heavy_atoms(subject), [a for c in partners for a in _heavy_atoms(c)], contact_cutoff_A)
+    pairs, geometry_method = _contacts(_scoped_atoms(subject, atom_scope),
+                                       [a for c in partners for a in _scoped_atoms(c, atom_scope)], contact_cutoff_A)
     minimum: dict[tuple, float] = {}
     for pair in pairs:
         key = (tuple(pair["subject"]), tuple(pair["partner"]))
         minimum[key] = min(minimum.get(key, float("inf")), float(pair["distance_A"]))
-    isolated_sasa, assembly_sasa, sasa_method = _sasa(subject, model, sasa_backend)
+    isolated_sasa, assembly_sasa, sasa_method = _sasa(subject, model, sasa_backend, atom_scope)
     expected = sorted(set(str(c) for c in expected_chains))
     observed_identities = set(chains) | {
         row["source_chain_id"] for row in operator_record.get("chain_copies", [])
@@ -419,7 +745,7 @@ def analyze(
     residue_contacts: dict[tuple, set[str]] = {}
     for subject_key, partner_key in minimum:
         residue_contacts.setdefault(subject_key, set()).add(str(partner_key[0]))
-    return {
+    document = {
         "schema_version": SCHEMA_VERSION, "module_id": "assembly_context",
         "subject": manifest["subject"],
         "coordinate_sha256": expected_digest, "assembly_sha256": sha256(assembly),
@@ -464,6 +790,31 @@ def analyze(
             "Incomplete assemblies make contacts and burial lower bounds.",
         ],
     }
+    # Everything below adds to the document only for a choice the caller made or a
+    # multi-model file, so a run without either is unchanged.
+    warnings: list[str] = []
+    if model_selection["model_count"] > 1 or model_selection["selection"] == "declared":
+        metadata["model_selection"] = model_selection
+        if model_selection["selection"] != "declared":
+            warnings.append(
+                f"{assembly.name} holds {model_selection['model_count']} models; only model "
+                f"{model_selection['selected_model']} was read. Declare a model to choose another."
+            )
+    if model_number is not None:
+        document["config"]["model"] = model_number
+    if atom_scope is not None:
+        document["config"]["atom_scope"] = atom_scope
+        document["methods"]["atom_scope"] = atom_scope
+        document["atom_selection"] = _atom_selection_record(model, atom_scope)
+    if report_unresolved:
+        document["config"]["report_unresolved"] = True
+        report, unresolved_warnings = _unresolved_report(
+            assembly, model, operator_record, model_selection["selected_model"], minimum)
+        document["unresolved_residues"] = report
+        warnings.extend(unresolved_warnings)
+    if warnings:
+        document["warnings"] = warnings
+    return document
 
 
 def _json(path: Path, value: Any) -> None:
