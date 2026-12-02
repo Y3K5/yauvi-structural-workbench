@@ -1,3 +1,38 @@
+## 2026-11-28 — no inherited biology, a recorded structure class, one chain per query
+
+Three answers that were confident and could be wrong, made honest.
+
+- **Mechanism tables are declared, never inherited.** A database manifest that
+  omitted `mechanism_families`, `contested_groups` or `divergence_sets` ran with
+  the built-in periodontal-pathogen tables, and `build-manifests` wrote those
+  tables into a spec that omitted them. `run` (exit 2, fail-closed) and
+  `build-manifests` (exit 2) now refuse the omission, and `validate` fails it.
+  `[]` is a declaration. The built-in tables stay in `core.py` as the fallback for
+  Python callers of `classify_hit` and `classify_title` that pass no table; no
+  group name was removed.
+- **The declared structure class is recorded.** `assembly_and_state.json` wrote
+  `query_state: predicted_monomer`, and its ligand and partner fields said "from
+  predicted monomer", for every query whatever its declared class. A class naming
+  a predicted monomer keeps that wording; any other is recorded as declared, with
+  `not_resolved_by_sf_csa` for ligands and partners. A query with no
+  `structure_class` is refused before any search (it used to crash with a
+  `KeyError` after them).
+- **One chain per query file.** Only the declared chain (default `A`) was
+  sequence-checked while Foldseek searched the whole file, so a second chain
+  entered the structural search unchecked. A query file holding more than one
+  amino-acid chain, or only another chain, is refused before any search.
+
+Unchanged: every release whose manifests declare the three tables, a
+predicted-monomer class and single-chain query files is byte-identical, which is
+the shape of every adopted qualification record. `describe` changed in two
+limitation sentences that the behaviour above had made untrue.
+
+Tests: 122 → 148 passing. 27 new tests on synthetic inputs built at test time (20
+fail on the previous code); the `validate` test that asserted the old
+"default will be used" note was replaced; the `campaign` fixture now declares
+synthetic tables.
+
+
 ## 2026-09-04 — release evidence stops recording the generating machine
 
 `build_proteome_universe` recorded `str(path)` after `Path.resolve()` for every

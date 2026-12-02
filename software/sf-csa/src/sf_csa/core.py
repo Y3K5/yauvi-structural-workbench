@@ -8,9 +8,10 @@ it can never, by itself, become a function claim.
 Every campaign-specific judgement is a manifest entry, not a literal here: the
 mechanism-family patterns, the groups whose structural context is contested, the
 sets of groups that share a framework but not a substrate, and the title traps
-are all supplied by the database manifest. The defaults below are the
-periodontal-pathogen values, retained so an existing manifest that omits them
-behaves exactly as before.
+are all supplied by the database manifest. A database manifest must declare the
+first three (`REQUIRED_MANIFEST_TABLES`); `run_pipeline` refuses one that does
+not. The tables below are periodontal-pathogen values, and are used only when
+Python code calls `classify_title` or `classify_hit` without passing a table.
 """
 from __future__ import annotations
 
@@ -279,8 +280,9 @@ def tool_version(name: str) -> str:
 
 
 # The mechanism families a PDB title can be assigned to, in order. These are the
-# periodontal-pathogen defaults; a campaign targeting other organisms overrides them
-# with `mechanism_families` in its database manifest rather than editing this file.
+# periodontal-pathogen defaults. A database manifest must declare its own
+# `mechanism_families` (see REQUIRED_MANIFEST_TABLES below), so in a run these
+# values are never used; they remain the fallback for Python callers only.
 # `refine` re-tests a matched family for a narrower one, which is how a TonB-dependent
 # transporter becomes a heme receptor.
 # A PDB title that must never carry a hit up to a function claim. "Toluene
@@ -331,6 +333,37 @@ DEFAULT_MECHANISM_FAMILIES = [
     {"group": "msp_contested", "pattern": r"major surface protein|\bmsp\b"},
     {"group": "generic_om_barrel", "pattern": r"porin|outer[- ]membrane|barrel"},
 ]
+
+# The three tables above are campaign biology, so a run may not inherit them.
+# Both manifest entry points -- `run_pipeline` here and
+# `manifests.build_database_manifest` -- refuse a manifest that omits any of these
+# keys. An empty list is a declaration ("nothing is contested"), not an omission.
+REQUIRED_MANIFEST_TABLES = ("mechanism_families", "contested_groups", "divergence_sets")
+
+
+def undeclared_tables(manifest: Mapping) -> list[str]:
+    """Return the required tables `manifest` does not declare as a list."""
+    return [key for key in REQUIRED_MANIFEST_TABLES if not isinstance(manifest.get(key), list)]
+
+
+def pdb_chain_ids(path: Path) -> list[str]:
+    """Return the chain IDs that carry amino-acid residues, in file order.
+
+    Counted the way `pdb_sequence` reads residues (the `AA3` names), so waters,
+    ions and ligands in another chain are not a second chain. A blank chain ID is
+    returned as "".
+    """
+    chains: list[str] = []
+    with path.open(errors="replace") as fh:
+        for line in fh:
+            if not line.startswith(("ATOM  ", "HETATM")) or len(line) < 54:
+                continue
+            if line[17:20].strip().upper() not in AA3:
+                continue
+            chain = line[21].strip()
+            if chain not in chains:
+                chains.append(chain)
+    return chains
 
 
 def classify_title(title: str, families: list | None = None) -> str:
@@ -579,6 +612,15 @@ def reciprocal_best_hits(query: dict, grouped: dict[str,list[dict]], seq_index: 
 
 def run_pipeline(query_manifest_path: Path, db_manifest_path: Path, output: Path) -> dict:
     qman, db = read_json(query_manifest_path), read_json(db_manifest_path)
+    # Refused before anything is written: an omitted table would otherwise fall
+    # back to the built-in periodontal-pathogen tables inside `classify_hit`.
+    missing_tables = undeclared_tables(db)
+    if missing_tables:
+        raise SFCSError(
+            f"database manifest {db_manifest_path.name} does not declare: "
+            f"{', '.join(missing_tables)}. Mechanism tables are campaign biology and are "
+            "never inherited; declare each one as a list (an empty list means none)."
+        )
     qroot = (query_manifest_path.parent / qman["path_base"]).resolve()
     dbroot = (db_manifest_path.parent / db["path_base"]).resolve()
     output = output.resolve()
@@ -599,12 +641,37 @@ def run_pipeline(query_manifest_path: Path, db_manifest_path: Path, output: Path
             if not fasta.exists() or not pdb.exists():
                 raise SFCSError(f"missing query input for {q['accession']}")
             reject_reserved_fields(q, f"query {q.get('accession', '?')}")
+            # The release records the declared class (assembly_and_state.json,
+            # DOSSIER.md); it is never assumed.
+            declared_class = q.get("structure_class")
+            if not isinstance(declared_class, str) or not declared_class.strip():
+                raise SFCSError(
+                    f"query {q['accession']} declares no structure_class; the release records "
+                    "the declared class and will not assume one"
+                )
             rec = select_fasta(fasta, q["accession"])
             if sequence_sha(rec["sequence"]) != q["sequence_sha256"]:
                 raise SFCSError(f"FASTA checksum mismatch for {q['accession']}")
             if sha256(pdb) != q["structure_sha256"]:
                 raise SFCSError(f"structure checksum mismatch for {q['accession']}")
-            pseq, residues, coords = pdb_sequence(pdb, q.get("chain", "A"))
+            # One chain is sequence-checked below, but Foldseek is given the whole
+            # file, so a second chain would enter the structural search unchecked.
+            chain = q.get("chain", "A")
+            chains = pdb_chain_ids(pdb)
+            if len(chains) > 1:
+                raise SFCSError(
+                    f"query structure for {q['accession']} holds {len(chains)} chains "
+                    f"({', '.join(c or '(blank)' for c in chains)}). Only one chain is "
+                    "sequence-checked but Foldseek searches the whole file; supply a file "
+                    f"holding only chain {chain}."
+                )
+            if chains and chains[0] not in {chain, ""}:
+                stated = "declared" if "chain" in q else "assumed (no chain is declared)"
+                raise SFCSError(
+                    f"query structure for {q['accession']} holds chain {chains[0]} only, "
+                    f"but chain {chain} is {stated}"
+                )
+            pseq, residues, coords = pdb_sequence(pdb, chain)
             exact = pseq == rec["sequence"]
             if not exact:
                 raise SFCSError(f"structure sequence does not exactly match FASTA for {q['accession']}: {len(pseq)} vs {len(rec['sequence'])}")
@@ -724,11 +791,18 @@ def run_pipeline(query_manifest_path: Path, db_manifest_path: Path, output: Path
         all_species_rows.extend(rows)
 
         q_struct = structure_rows_by_query[q["accession"]]
+        # The query state is the declared class, not an assumption. A class naming
+        # a predicted monomer keeps the wording earlier releases used, so their
+        # files are unchanged; any other class is recorded as declared.
+        declared_class = q["structure_class"]
+        predicted = "predicted_monomer" in declared_class
+        unresolved = "not_resolved_from_predicted_monomer" if predicted else "not_resolved_by_sf_csa"
         assembly = {
-            "query_id":q["accession"],"structure_class":q["structure_class"],"query_state":"predicted_monomer",
+            "query_id":q["accession"],"structure_class":declared_class,
+            "query_state":"predicted_monomer" if predicted else declared_class,
             "experimental_exact_assembly":"not_identified_in_current_local_evidence",
-            "ligand_state":"not_resolved_from_predicted_monomer",
-            "partners_and_stoichiometry":"not_resolved_from_predicted_monomer",
+            "ligand_state":unresolved,
+            "partners_and_stoichiometry":unresolved,
             "closest_experimental_hits":[r for r in q_struct if r["database"]=="experimental_pdb"][:5],
             "boundary":"Foldseek headers do not establish biological assembly, ligand state, partner identity or active pose.",
         }

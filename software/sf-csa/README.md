@@ -74,7 +74,11 @@ Now a **campaign spec** names them and a generic builder consumes it:
       "source_proteome_path": "proteomes/example.faa"
     }
   ],
-  "database": { "pdb_database": "db/structdb", "proteome_globs": ["proteomes/*.faa"] }
+  "database": {
+    "pdb_database": "db/structdb", "proteome_globs": ["proteomes/*.faa"],
+    "mechanism_families": [{ "group": "example_family", "pattern": "example" }],
+    "contested_groups": [], "divergence_sets": []
+  }
 }
 ```
 
@@ -91,11 +95,15 @@ ships no target dictionaries** — a test asserts it.
 | `divergence_sets` | groups sharing a framework but not a substrate |
 | `title_traps` | titles that must never carry a hit up to a function claim |
 
-Their built-in defaults are **periodontal-pathogen biology**. A campaign against
-other organisms that does not override them is using the wrong table, so
-`sf-csa validate` reports when the defaults will be used rather than letting them
-be inherited silently. Each release records which tables it ran with, so two
+The first three are **campaign biology**, so a campaign must declare all three:
+`build-manifests` refuses a spec, and `run` refuses a database manifest, that
+omits any of them, and `validate` fails one. An empty list is a declaration
+(`"contested_groups": []` means nothing is contested). The package still carries
+built-in tables, which are **periodontal-pathogen biology**; they are used only
+when Python code calls `classify_hit` or `classify_title` without passing a
+table, never by a run. Each release records which tables it ran with, so two
 releases built against different tables are visibly not comparable.
+`title_traps` keeps its built-in default.
 
 ## Fail-closed
 
@@ -105,6 +113,16 @@ releases built against different tables are visibly not comparable.
   structural negative.
 - Sequence-ledger drift, a missing structure, an unversioned database → the build
   stops. An unversioned database cannot be cited, so it may not be used.
+- A spec or database manifest that does not declare `mechanism_families`,
+  `contested_groups` and `divergence_sets` → refused before anything is written.
+- A query with no `structure_class` → refused. The release records the declared
+  class in `assembly_and_state.json`: a class naming a predicted monomer reads
+  `query_state: predicted_monomer`, as before; any other class is written as
+  declared.
+- A query structure file holding more than one chain, or only a chain other than
+  the declared one → refused before any search. One chain is sequence-checked
+  and Foldseek searches the whole file, so a second chain would enter the
+  structural search unchecked. Waters, ions and ligands do not count as chains.
 - `verify` audits a release against the manifest it was **configured** with, not
   against the shape the release recorded for itself.
 

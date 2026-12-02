@@ -114,8 +114,12 @@ def test_validate_flags_a_query_without_a_mechanism_group(tmp_path, capsys):
     assert "mechanism_group" in capsys.readouterr().out
 
 
-def test_validate_says_when_the_default_tables_will_be_used(campaign, tmp_path, capsys):
-    """Silently inheriting the wrong biology is the failure this warns about."""
+def test_validate_fails_a_manifest_that_does_not_declare_the_tables(campaign, tmp_path, capsys):
+    """Silently inheriting the wrong biology is the failure this guards against.
+
+    It used to pass with a note that the built-in tables would be used; `run` now
+    refuses such a manifest, so validate fails it.
+    """
     queries = tmp_path / "q.json"
     queries.write_text(
         json.dumps({"queries": [{"accession": "X1", "mechanism_group": "g"}]}), encoding="utf-8"
@@ -130,8 +134,38 @@ def test_validate_says_when_the_default_tables_will_be_used(campaign, tmp_path, 
         ),
         encoding="utf-8",
     )
-    main(["validate", "--queries", str(queries), "--databases", str(databases)])
-    assert "the built-in periodontal-pathogen default will be used" in capsys.readouterr().out
+    code = main(["validate", "--queries", str(queries), "--databases", str(databases)])
+    out = capsys.readouterr().out
+    assert code == EXIT_FAILED
+    for table in ("mechanism_families", "contested_groups", "divergence_sets"):
+        assert f"[FAILED]  databases:{table}" in out, table
+    assert "refuses this manifest" in out
+
+
+def test_validate_reports_declared_tables_as_before(campaign, tmp_path, capsys):
+    from sf_csa.manifests import build
+
+    target_path, database_path = build(campaign, tmp_path / "out")
+    assert main(["validate", "--queries", str(target_path), "--databases", str(database_path)]) == EXIT_OK
+    assert capsys.readouterr().out.count("declared in the manifest") == 3
+
+
+def test_describe_says_undeclared_tables_are_refused(described):
+    text = " ".join(described["limitations"])
+    assert "refuse one that omits any" in text
+    assert "more than one chain is refused" in text
+
+
+def test_build_manifests_refuses_an_omitted_table_through_the_cli(campaign, spec_document, tmp_path, capsys):
+    from conftest import write_spec
+
+    del spec_document["database"]["divergence_sets"]
+    write_spec(campaign, spec_document)
+    code = main(["build-manifests", "--spec", str(campaign), "--out", str(tmp_path / "cfg")])
+    err = capsys.readouterr().err
+    assert code == EXIT_BLOCKED
+    assert "campaign spec error" in err and "divergence_sets" in err
+    assert not (tmp_path / "cfg" / "database_manifest.json").exists()
 
 
 # --- build-manifests ------------------------------------------------------
