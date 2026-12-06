@@ -184,7 +184,7 @@ def test_report_assembly_failure_cannot_leave_completed_run(tmp_path,monkeypatch
 def test_live_progress_is_durable_and_snapshots_do_not_share_events(tmp_path, monkeypatch):
     from types import SimpleNamespace
     store = case(tmp_path)
-    def run(aid, *, cancel_event, on_process, on_progress):
+    def run(aid, *, cancel_event, on_process, on_progress, expected_revision_sha256=None):
         on_progress('checking', 'Checking inputs')
         on_process(SimpleNamespace(args=['python', '-m', 'structqc.cli', '/private/input']))
         on_progress('report', 'Assembling evidence')
