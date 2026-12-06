@@ -252,13 +252,14 @@ options:
 Coordinate trust: completeness, provenance class, imported validation.
 
 ```
-usage: structqc [-h] {describe,validate,fetch,run,profile} ...
+usage: structqc [-h] [--version] {describe,validate,fetch,run,profile} ...
 
 positional arguments:
   {describe,validate,fetch,run,profile}
 
 options:
   -h, --help            show this help message and exit
+  --version             show program's version number and exit
 ```
 
 ### `structqc describe`
@@ -381,7 +382,7 @@ options:
 Membrane orientation, receptor placement, local exploration and reviewed preparation.
 
 ```
-usage: memorient [-h]
+usage: memorient [-h] [--version]
                  {result-bundle,md-prepare,build-ecoli-om,lipid-plan,viewer,place-pdb,surface,contexts,describe,orient,domain-orient,run,validate,fetch}
                  ...
 
@@ -410,6 +411,7 @@ positional arguments:
 
 options:
   -h, --help            show this help message and exit
+  --version             show program's version number and exit
 ```
 
 ### `memorient contexts`
@@ -615,13 +617,14 @@ options:
 Conformational-state resemblance against declared references.
 
 ```
-usage: state-atlas [-h] {describe,fetch,validate,run} ...
+usage: state-atlas [-h] [--version] {describe,fetch,validate,run} ...
 
 positional arguments:
   {describe,fetch,validate,run}
 
 options:
   -h, --help            show this help message and exit
+  --version             show program's version number and exit
 ```
 
 ### `state-atlas describe`
@@ -691,13 +694,14 @@ options:
 Functional-site roles, cofactors, ligands, and pockets.
 
 ```
-usage: site-context [-h] {describe,fetch,validate,run} ...
+usage: site-context [-h] [--version] {describe,fetch,validate,run} ...
 
 positional arguments:
   {describe,fetch,validate,run}
 
 options:
   -h, --help            show this help message and exit
+  --version             show program's version number and exit
 ```
 
 ### `site-context describe`
@@ -854,13 +858,14 @@ options:
 Biological assembly, stoichiometry, contacts, and burial.
 
 ```
-usage: assembly-context [-h] {describe,fetch,validate,run} ...
+usage: assembly-context [-h] [--version] {describe,fetch,validate,run} ...
 
 positional arguments:
   {describe,fetch,validate,run}
 
 options:
   -h, --help            show this help message and exit
+  --version             show program's version number and exit
 ```
 
 ### `assembly-context describe`
@@ -1030,7 +1035,7 @@ options:
 Registered public-source acquisition and staging.
 
 ```
-usage: yauvi-fetch [-h] [--registry REGISTRY] [--cache CACHE]
+usage: yauvi-fetch [-h] [--version] [--registry REGISTRY] [--cache CACHE]
                    {plan,get,stage,verify,where,sources} ...
 
 Plan, acquire, and verify the raw input files a module declares.
@@ -1046,6 +1051,7 @@ positional arguments:
 
 options:
   -h, --help            show this help message and exit
+  --version             show program's version number and exit
   --registry REGISTRY   path to a registry YAML (default: the public
                         structural registry inside this package)
   --cache CACHE         source cache directory (default:
@@ -1230,13 +1236,14 @@ options:
 Declared sides, neighbors and scoped availability (experimental).
 
 ```
-usage: bio-orient [-h] {describe,validate,run} ...
+usage: bio-orient [-h] [--version] {describe,validate,run} ...
 
 positional arguments:
   {describe,validate,run}
 
 options:
   -h, --help            show this help message and exit
+  --version             show program's version number and exit
 ```
 
 ### `bio-orient describe`
@@ -1304,13 +1311,14 @@ options:
 Checksum-bound docking preparation and local execution.
 
 ```
-usage: dockprep [-h] {describe,fetch,validate,run,execute} ...
+usage: dockprep [-h] [--version] {describe,fetch,validate,run,execute} ...
 
 positional arguments:
   {describe,fetch,validate,run,execute}
 
 options:
   -h, --help            show this help message and exit
+  --version             show program's version number and exit
 ```
 
 ### `dockprep describe`
@@ -1372,13 +1380,14 @@ options:
 Imported docking poses, clusters, and geometry proxies.
 
 ```
-usage: pose-evidence [-h] {describe,fetch,validate,run} ...
+usage: pose-evidence [-h] [--version] {describe,fetch,validate,run} ...
 
 positional arguments:
   {describe,fetch,validate,run}
 
 options:
   -h, --help            show this help message and exit
+  --version             show program's version number and exit
 ```
 
 ### `pose-evidence describe`

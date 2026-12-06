@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import sys
 
+from . import __version__
 from .core import InputError, LIMIT, assess, inspect_bundle, load, prepare, write_report
 from .runner import pilot, check_trajectory
 
@@ -19,6 +20,7 @@ def describe():
 
 def main(argv=None):
     p=argparse.ArgumentParser(prog='md-health',description='Prepare immutable GROMACS pilot inputs and inspect early failure evidence.')
+    p.add_argument('--version',action='version',version=f'md-health {__version__}')
     sub=p.add_subparsers(dest='action',required=True);sub.add_parser('describe')
     for name in ['validate','prepare']:
         s=sub.add_parser(name);s.add_argument('--bundle',type=Path,required=True);s.add_argument('--manifest',type=Path,required=True)

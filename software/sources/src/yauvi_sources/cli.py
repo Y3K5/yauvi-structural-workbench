@@ -21,6 +21,7 @@ from pathlib import Path
 import sys
 from typing import Sequence
 
+from . import __version__
 from .cache import CacheError, SourceCache, default_cache_dir
 from .manifest import ManifestError, resolve_manifest
 from .planner import Plan, build_plan, render_plan
@@ -329,6 +330,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="yauvi-fetch",
         description="Plan, acquire, and verify the raw input files a module declares.",
     )
+    parser.add_argument("--version", action="version", version=f"yauvi-fetch {__version__}")
     parser.add_argument("--registry",
                         help="path to a registry YAML "
                              "(default: the public structural registry inside this package)")

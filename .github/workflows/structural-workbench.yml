@@ -96,6 +96,12 @@ jobs:
           sf-csa describe > /dev/null
           structprep describe > /dev/null
           bio-orient describe > /dev/null
+      - name: Every console script answers --version
+        run: |
+          for cli in yauvi yauvi-fetch structqc memorient state-atlas site-context actstate assembly-context sf-csa structprep bio-orient dockprep pose-evidence md-health; do
+            out="$($cli --version)"
+            case "$out" in "$cli "[0-9]*) echo "$out" ;; *) echo "$cli --version printed: $out" >&2; exit 1 ;; esac
+          done
       - name: Bundled dependency preflight
         run: python -c "import runpy; runner=runpy.run_path('tools/run_structural_workbench_tests.py'); problems=runner['preflight'](); print(problems); assert not problems"
       - name: Suite · Bio-Orient
