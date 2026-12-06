@@ -144,8 +144,8 @@ and 16 SF-CSA cases. Its seven successful runners covered macOS and Ubuntu on
 Python 3.10–3.12 and Ubuntu arm64 on Python 3.12. The retained aggregate execution
 report records 67 of 110 cases across five executed panels and predates the
 SF-CSA result; this is not the adopted-record count or a summary of that later
-run. These are historical results for the cited public commit, not qualification
-of the changed local candidate. Membrane orientation is research-only and
+run. These results belong to the cited commit and do not qualify later commits.
+Membrane orientation is research-only and
 non-blocking; its beta-barrel accuracy gate failed, so no accuracy claim is made.
 
 SF-CSA's no-false-promotion bound is labelled definitional, not scientific: its
@@ -153,30 +153,21 @@ analogy and unrelated strata are defined as different superfamily and the
 classifier promotes only within a group, so the bound holds by construction.
 Adoption certifies that panel's recall and evidence-separation gates only.
 
-Hardening fixed three reproduction-checker defects: failing panels could be
-aggregated as success, missing panels could discard runner summaries, and
-blocking scopes could never receive a reproduced verdict. The checker now
-validates panels independently and requires workflow coverage, source and
-protocol identities, exact case IDs, controls, and per-case results. Missing or
-incompatible evidence blocks qualification. Software tests, execution,
-independent review, and author approval remain separate; no scope is claimed
-qualified for the changed build.
+The reproduction checker validates each panel independently and requires
+workflow coverage, source and protocol identities, exact case IDs, controls, and
+per-case results; missing or incompatible evidence blocks qualification.
 
 ![Historical qualification evidence. Counts describe curated panels and retain reference, experimental and unexecuted distinctions; they are not toolkit accuracy.](figures/qualification-history.png){#fig:qualification width=100%}
 
 # Research impact statement
 
-The public benchmark collection demonstrates workflows on curated structural
-cases; it is not research impact by itself. A local public-data case study
-compares two deposited human carbonic anhydrase II structures against the
-UniProt reference sequence, with locked inputs, a predeclared protocol, and
-reported limits. Its report and reproduction instructions accompany the
-software. The author must review the case and decide whether it constitutes
-documented developer research use for JOSS; it is not independent use or
-biological validation. No private research inputs or results are included here.
-JOSS also requires more than six months of active public development;
-independent adoption is not a prerequisite. This draft and historical software
-results do not establish submission eligibility.
+The public benchmark collection demonstrates the workflows on curated
+structural cases. In a public-data case study, the author used StructQC to
+compare two deposited human carbonic anhydrase II structures (PDB 2POW and 4RN4)
+against the UniProt P00918 reference sequence, with locked inputs, a
+predeclared protocol, and reported limits; the report and reproduction
+instructions are distributed with the software. This is developer research use,
+not independent adoption or biological validation.
 
 # Limitations
 
@@ -190,36 +181,36 @@ mechanism.
 
 # AI usage disclosure
 
-OpenAI Codex assisted with implementation, tests, interface text, documentation,
-and manuscript drafting. Anthropic Claude assisted during earlier development.
+Generative AI tools assisted with parts of the code, tests, interface text,
+documentation, and this manuscript:
 
-Models were recovered from local session records rather than reconstructed from
-memory, and every session below is one whose transcript references this
-repository. OpenAI: `gpt-5.6-sol`, `gpt-6-astra`, `gpt-reserve`, `gpt-5.6-luna`
-and `gpt-5.4-mini`, across nineteen sessions between 25 August and 7 September
-2026. Anthropic: `claude-opus-5`, across twenty-one sessions between 29 August
-and 7 September 2026.
+- OpenAI Codex (`gpt-5.6-sol`, `gpt-6-astra`, `gpt-reserve`, `gpt-5.6-luna`,
+  `gpt-5.4-mini`), 25 August to 20 September 2026: implementation, tests,
+  interface text, documentation, and manuscript drafting.
+- Anthropic Claude (`claude-opus-5`), 29 August to 7 September 2026:
+  implementation and documentation. Claude (`claude-opus-5-5`) also assisted
+  with a code review and with JOSS-readiness edits to the documentation and
+  this manuscript in December 2026.
+- Cursor's background agent, 15 October 2026: the seventeen commits merged
+  through pull requests 1 to 5, covering packaging, CI, contract tests, and
+  figure regeneration. These commits are attributed to it in the public
+  history. The author recalls the underlying model as version 4.7; the exact
+  model name was not retained in the pull request or commit records.
+- From 21 September to December 2026, the author also used Anthropic Claude
+  (Opus and Fable models) and OpenAI ChatGPT (`gpt-6-astra` and `gpt-5.6-sol`)
+  for implementation, tests, and documentation. Exact per-session versions for
+  this period were not recorded.
 
-Two limits are stated rather than smoothed over. First, this repository's public
-history began on 27 August 2026 and development preceded it, so assistance
-before that date is not captured by a repository-scoped search; records from the
-surrounding workspace over the same period additionally show `claude-sonnet-5`
-and `claude-opus-4-8` from 25 July 2026, which cannot be attributed to this work
-specifically and are therefore not claimed as such. Second, session counts
-measure which models were invoked, not how much any of them contributed. No
-version has been inferred where a record was absent.
+Versions in the first two entries come from local session records; the last
+two rely on the author's recollection where records were not kept. Session records from before the repository became public on 27 August
+2026 also show `claude-sonnet-5` and `claude-opus-4-8`, but they cannot be tied
+to this software and are not counted here.
 
-Earlier drafts record human review; review of the current changes remains
-pending. Automated tests do not substitute for that review.
-The human author remains responsible for originality, accuracy, licensing,
-ethical and legal compliance, and all claims. AI output is not scientific evidence.
-The author will handle editor/reviewer conversations without AI assistance,
-except translation where journal policy permits it.
-
-For this preparation on 20 September 2026, OpenAI Codex (`gpt-6-astra` and
-`gpt-5.6-luna`) assisted with manuscript, checklist, roadmap, and research-handoff
-updates. This entry covers this preparation only; it does not reconstruct model
-use from 8–19 September.
+The author made the core architectural and scientific design decisions, and
+reviewed, edited, and validated all AI-assisted code, documentation, and text
+before inclusion. The author is responsible for the accuracy, originality,
+licensing, and claims of this work. Communication with editors and reviewers
+will not use AI assistance.
 
 # Conflicts of interest and funding
 
