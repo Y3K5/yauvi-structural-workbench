@@ -5,6 +5,15 @@ development tree, recorded so the provenance of the published state is explicit.
 
 ## Unreleased
 
+- Fixed workbench store locking found in the September 2026 review. A run now
+  holds the store lock only to claim its run folder and to record its result,
+  so other cases, uploads and a CLI next to the server no longer wait on a long
+  engine run; a case edited mid-run keeps that run in its history but does not
+  take it as its result. Preflight now writes under the lock. A single-file
+  input role re-checks at finalize, so two uploads cannot both fill it. Locking
+  and cancellation no longer depend on Unix-only `fcntl` and `os.killpg`, so the
+  Windows launcher works. Regression tests cover each fix.
+
 - Added experimental domain-aware MemOrient estimates for supplied PDB coordinates,
   with a CLI command, local Workbench workflow, membrane overlay, and residue-zone report.
   The workflow remains outside the Mark 1 scientific qualification scope.
