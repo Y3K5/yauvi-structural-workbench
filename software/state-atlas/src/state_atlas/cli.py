@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import sys
 
+from . import __version__
 from .core import InputError, analyze, read_json, sha256, validate_reference_set, write_outputs
 
 
@@ -51,7 +52,9 @@ def _inputs(p):
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="state-atlas"); sub = ap.add_subparsers(dest="command", required=True)
+    ap = argparse.ArgumentParser(prog="state-atlas")
+    ap.add_argument("--version", action="version", version=f"state-atlas {__version__}")
+    sub = ap.add_subparsers(dest="command", required=True)
     sub.add_parser("describe"); fetch = sub.add_parser("fetch"); fetch.add_argument("--plan", action="store_true", required=True)
     validate = sub.add_parser("validate"); validate.add_argument("--reference-set", required=True); validate.add_argument("--alignment-map")
     run = sub.add_parser("run"); _inputs(run); run.add_argument("--out", required=True)

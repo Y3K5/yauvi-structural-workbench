@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 
+from . import __version__
 from .core import InputError, ScientificBlock, execute_job, prepare_job, read_json, sha256, write_job
 
 
@@ -29,6 +30,7 @@ def describe() -> dict:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="dockprep")
+    parser.add_argument("--version", action="version", version=f"dockprep {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("describe")
     fetch = sub.add_parser("fetch"); fetch.add_argument("--plan", action="store_true", required=True)

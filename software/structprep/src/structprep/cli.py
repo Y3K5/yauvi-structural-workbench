@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import sys
 
+from . import __version__
 from .components import CLASSES, DEFAULT_DROP, VERSION as TABLE_VERSION
 from .core import InputError, default_policy, prepare, validate_policy, write_outputs
 
@@ -43,7 +44,7 @@ def describe() -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser("structprep", description="Structure preparation")
-    ap.add_argument("--version", action="version", version="structprep 0.1.0")
+    ap.add_argument("--version", action="version", version=f"structprep {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("describe", help="print the machine-readable IO contract")

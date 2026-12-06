@@ -5,6 +5,13 @@ development tree, recorded so the provenance of the published state is explicit.
 
 ## Unreleased
 
+- Every console script now answers `--version` with `<command> <package version>`,
+  using the argparse `action="version"` pattern sf-csa and actstate already had.
+  Added to yauvi-fetch, structqc, memorient, state-atlas, site-context,
+  assembly-context, bio-orient, dockprep, pose-evidence and md-health; structprep
+  now reads its package `__version__` instead of a hard-coded string. CI checks
+  all fourteen commands, and the CLI reference was regenerated (Python 3.12).
+
 - Added experimental domain-aware MemOrient estimates for supplied PDB coordinates,
   with a CLI command, local Workbench workflow, membrane overlay, and residue-zone report.
   The workflow remains outside the Mark 1 scientific qualification scope.

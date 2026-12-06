@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import sys
 
+from . import __version__
 from .core import InputError, analyze, read_json, sha256, write_outputs
 
 
@@ -25,7 +26,9 @@ def describe() -> dict:
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(prog="pose-evidence"); sub = parser.add_subparsers(dest="command", required=True)
+    parser = argparse.ArgumentParser(prog="pose-evidence")
+    parser.add_argument("--version", action="version", version=f"pose-evidence {__version__}")
+    sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("describe"); fetch = sub.add_parser("fetch"); fetch.add_argument("--plan", action="store_true", required=True)
     for name in ("validate", "run"):
         command = sub.add_parser(name); command.add_argument("--config", required=True)

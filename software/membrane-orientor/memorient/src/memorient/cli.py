@@ -26,6 +26,7 @@ import platform
 import sys
 from typing import List, Optional
 
+from . import __version__
 from .contexts import get_context, list_contexts
 
 
@@ -376,6 +377,7 @@ def _cmd_domain_orient(args):
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="memorient", description=__doc__.splitlines()[0])
+    p.add_argument("--version", action="version", version=f"memorient {__version__}")
     sub = p.add_subparsers(dest="command", required=True)
     bundle=sub.add_parser('result-bundle',help='copy a verified legacy result to a portable local bundle; no simulation')
     for name in ('run','display','out'):bundle.add_argument('--'+name,required=True)

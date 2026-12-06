@@ -3,6 +3,8 @@ import argparse
 import json
 import sys
 
+from . import __version__
+
 
 def describe():
     return {"module_id": "bio_orient", "package": "yauvi-bio-orient", "version": "0.1.0.dev0",
@@ -14,6 +16,7 @@ def describe():
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="bio-orient")
+    parser.add_argument("--version", action="version", version=f"bio-orient {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
     description = sub.add_parser("describe")
     description.add_argument("--structure", help="include exact scope and a patch declaration starter")

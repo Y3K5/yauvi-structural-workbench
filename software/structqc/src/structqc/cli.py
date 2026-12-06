@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import sys
 
+from . import __version__
 from .core import InputError, analyze, read_fasta, read_json, read_validation_report, write_outputs
 
 
@@ -66,6 +67,7 @@ def _add_inputs(parser):
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="structqc")
+    parser.add_argument("--version", action="version", version=f"structqc {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("describe")
     validate = sub.add_parser("validate")
