@@ -5,6 +5,15 @@ development tree, recorded so the provenance of the published state is explicit.
 
 ## Unreleased
 
+- Fixed two Workbench store bugs found in review. Functional-site cases now hand
+  ActState the supplied structure under the UniProt accession it looks up, not
+  the free-text subject name, which had left ActState reporting no structure
+  (or, with a "/" in the subject, crashed the run); an ambiguous table blocks
+  the run. Reusing an earlier identical run now makes it the case's current
+  run, so snapshot and export no longer ship whichever run executed last.
+  Regression tests cover both. Changing the orchestrator source changes every
+  run identity, so cached runs are not reused after this change.
+
 - Added experimental domain-aware MemOrient estimates for supplied PDB coordinates,
   with a CLI command, local Workbench workflow, membrane overlay, and residue-zone report.
   The workflow remains outside the Mark 1 scientific qualification scope.
