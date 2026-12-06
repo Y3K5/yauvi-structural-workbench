@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from functools import wraps
-import fcntl
 import importlib.metadata
 import tempfile
 import csv
@@ -30,6 +29,12 @@ import time
 import zipfile
 from pathlib import Path
 from typing import Any, Iterable, Mapping
+
+try:  # POSIX advisory locks; Windows has no fcntl and uses msvcrt byte-range locks.
+    import fcntl
+except ImportError:  # pragma: no cover - exercised on Windows and by a stubbed test
+    fcntl = None
+    import msvcrt
 
 
 SCHEMA_VERSION = "1.0"
@@ -654,6 +659,56 @@ def tool_readiness(workspace: str | Path) -> list[dict[str, Any]]:
     return rows
 
 
+def _try_lock_file(handle: Any) -> bool:
+    """Take an exclusive, non-blocking lock on an open lock file; False if held elsewhere."""
+    if fcntl is not None:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        return True
+    handle.seek(0)
+    try:
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+    except OSError:
+        return False
+    return True
+
+
+def _unlock_file(handle: Any) -> None:
+    if fcntl is not None:
+        fcntl.flock(handle, fcntl.LOCK_UN)
+        return
+    handle.seek(0)
+    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+def _stop_process_tree(process: Any, *, force: bool) -> None:
+    """Stop an engine and the workers it spawned, on POSIX and on Windows."""
+    if hasattr(os, "killpg"):
+        try:
+            os.killpg(process.pid, signal.SIGKILL if force else signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        return
+    # Windows: no process groups; taskkill /T stops the engine's child tree.
+    subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    if process.poll() is None:
+        process.kill()
+
+
+def _case_content_sha(manifest: Mapping[str, Any]) -> str:
+    """Digest of what a run depends on, ignoring state, revision and run history."""
+    keys = ("analysis_type", "question", "subject_id", "inputs", "source_adoptions", "parameters")
+    return _sha_bytes(_canonical({key: manifest.get(key) for key in keys}))
+
+
+# The store lock is now held only for short manifest updates, so another
+# process briefly waits for it instead of failing on the first collision.
+LOCK_WAIT_SECONDS = 10.0
+
+
 def _serialized(method):
     @wraps(method)
     def guarded(self, *args, **kwargs):
@@ -687,16 +742,17 @@ class StructuralAnalysisStore:
                 yield
                 return
             with (self.root / ".operation.lock").open("a") as lock:
-                try:
-                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError as exc:
-                    raise AnalysisError("another process is updating this workspace; retry when it finishes") from exc
+                deadline = time.monotonic() + LOCK_WAIT_SECONDS
+                while not _try_lock_file(lock):
+                    if time.monotonic() >= deadline:
+                        raise AnalysisError("another process is updating this workspace; retry when it finishes")
+                    time.sleep(0.05)
                 self._transactions.active = True
                 try:
                     yield
                 finally:
                     self._transactions.active = False
-                    fcntl.flock(lock, fcntl.LOCK_UN)
+                    _unlock_file(lock)
 
     def _case_dir(self, analysis_id: str) -> Path:
         if not SAFE_ID.fullmatch(analysis_id):
@@ -862,6 +918,12 @@ class StructuralAnalysisStore:
                     output.write(chunk.read_bytes())
             os.replace(temporary, object_path)
         manifest = self.load(record["analysis_id"])
+        # Two uploads may both begin while a single-file role is empty; only the
+        # first to finish may fill it, checked here under the store lock.
+        role_def = next((d for d in self._definitions[manifest["analysis_type"]]["inputs"] if d["role"] == record["role"]), {})
+        if not role_def.get("multiple") and any(value["role"] == record["role"] for value in manifest["inputs"]):
+            shutil.rmtree(directory)
+            raise AnalysisError(f"input role accepts only one file: {record['role']}")
         item = {
             "contract_id": "analysis_input_reference", "role": record["role"],
             "file_name": record["file_name"], "sha256": actual, "bytes": record["size"],
@@ -1184,6 +1246,7 @@ class StructuralAnalysisStore:
             pdb_entries.add(pdb_entry)
         return source, document, next(iter(query_chains))
 
+    @_serialized
     def preflight(self, analysis_id: str) -> dict[str, Any]:
         manifest = self.load(analysis_id)
         definition = self._definitions[manifest["analysis_type"]]
@@ -1420,12 +1483,10 @@ class StructuralAnalysisStore:
             if cancelled or time.monotonic() >= deadline:
                 # The engine may spawn FreeSASA, Foldseek or DIAMOND. Terminate
                 # the owned process group so cancellation leaves no workers.
-                try: os.killpg(process.pid, signal.SIGTERM)
-                except ProcessLookupError: pass
+                _stop_process_tree(process, force=False)
                 try: stdout, stderr = process.communicate(timeout=5)
                 except subprocess.TimeoutExpired:
-                    try: os.killpg(process.pid, signal.SIGKILL)
-                    except ProcessLookupError: pass
+                    _stop_process_tree(process, force=True)
                     stdout, stderr = process.communicate()
                 log_path.parent.mkdir(parents=True, exist_ok=True)
                 log_path.write_text((stdout + "\n" + stderr).replace(str(self.workspace), "<workspace>")
@@ -1825,10 +1886,26 @@ class StructuralAnalysisStore:
                 digests[module] = _tree_sha(root) if root else None
         return digests
 
-    @_serialized
     def run(self, analysis_id: str, *, cancel_event: Any | None = None, on_process: Any | None = None,
-            on_progress: Any | None = None) -> dict[str, Any]:
+            on_progress: Any | None = None, expected_revision_sha256: str | None = None) -> dict[str, Any]:
+        """Run a case, holding the store lock only to claim the run and to record it.
+
+        The scientific engines can run for a long time; other cases, uploads and
+        other processes must not wait on them.  The run directory is claimed
+        under the lock, so no other run can take the same run id.
+        """
         progress = on_progress or (lambda stage, message: None)
+        claim = self._claim_run(analysis_id, progress, expected_revision_sha256)
+        if not isinstance(claim, tuple):
+            return claim  # verified reuse of an identical completed run
+        manifest, run_id, run_dir, source_digests, runtime_versions = claim
+        return self._execute_claimed_run(manifest, run_id, run_dir, source_digests, runtime_versions,
+                                         cancel_event=cancel_event, on_process=on_process, progress=progress)
+
+    @_serialized
+    def _claim_run(self, analysis_id: str, progress: Any, expected_revision_sha256: str | None = None) -> Any:
+        if expected_revision_sha256 is not None and self.load(analysis_id)["revision_sha256"] != expected_revision_sha256:
+            raise AnalysisError("case changed after submission; review and resubmit")
         progress("checking", "Checking inputs and installed tools")
         preflight = self.preflight(analysis_id)
         if not preflight["valid"]:
@@ -1882,6 +1959,12 @@ class StructuralAnalysisStore:
             attempt += 1
         run_dir.mkdir(parents=True)
         _write_json(run_dir / "INPUT_CASE.json", manifest)
+        return manifest, run_id, run_dir, source_digests, runtime_versions
+
+    def _execute_claimed_run(self, manifest: dict[str, Any], run_id: str, run_dir: Path,
+                             source_digests: Mapping[str, Any], runtime_versions: Mapping[str, Any], *,
+                             cancel_event: Any | None, on_process: Any | None, progress: Any) -> dict[str, Any]:
+        analysis_id = manifest["analysis_id"]
         progress("analysis", "Starting scientific analysis")
         try:
             steps, exit_code = self._run_registered(manifest, run_dir, cancel_event=cancel_event, on_process=on_process, on_progress=progress)
@@ -1919,10 +2002,20 @@ class StructuralAnalysisStore:
             record.update(status=status, exit_code=2, scientifically_incomplete=False,
                           error=f"report assembly failed: {type(exc).__name__}: {exc}")
             _write_json(run_dir / "ANALYSIS_RUN.json", record)
-        manifest = self.load(analysis_id); manifest["runs"].append({"run_id": run_id, "path": f"runs/{run_id}/ANALYSIS_RUN.json", "status": status})
-        manifest["latest_run_id"] = run_id; manifest["state"] = status; manifest["revision"] = int(manifest["revision"]) + 1
-        self._commit(self._case_dir(analysis_id), manifest)
+        self._record_run(analysis_id, run_id, status, _case_content_sha(manifest))
         return record
+
+    @_serialized
+    def _record_run(self, analysis_id: str, run_id: str, status: str, input_content_sha256: str) -> None:
+        manifest = self.load(analysis_id)
+        manifest["runs"].append({"run_id": run_id, "path": f"runs/{run_id}/ANALYSIS_RUN.json", "status": status})
+        # The case is no longer locked while engines run.  If its inputs, parameters
+        # or question were edited in the meantime, keep the run in its history but
+        # do not present it as the result of the edited case.
+        if _case_content_sha(manifest) == input_content_sha256:
+            manifest["latest_run_id"] = run_id; manifest["state"] = status
+        manifest["revision"] = int(manifest["revision"]) + 1
+        self._commit(self._case_dir(analysis_id), manifest)
 
     def _read_outputs(self, run_dir: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         documents, tables = [], []

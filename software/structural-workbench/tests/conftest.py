@@ -84,7 +84,8 @@ class FakeStore:
     def _transaction(self):
         yield
 
-    def run(self, analysis_id, *, cancel_event=None, on_process=None, on_progress=None):
+    def run(self, analysis_id, *, cancel_event=None, on_process=None, on_progress=None,
+            expected_revision_sha256=None):
         self.run_calls.append(analysis_id)
         if on_process is not None and self.process_args is not None:
             on_process(FakeProcess(self.process_args))

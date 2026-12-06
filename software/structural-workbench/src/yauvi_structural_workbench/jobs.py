@@ -2,14 +2,13 @@
 from __future__ import annotations
 from datetime import datetime, timezone
 from copy import deepcopy
-import fcntl
 import json
 import queue
 import secrets
 import threading
 from pathlib import Path
 from yauvi_platform.structural_workbench import AnalysisError
-from yauvi_platform.structural_workbench.store import _write_json
+from yauvi_platform.structural_workbench.store import _try_lock_file, _unlock_file, _write_json
 
 def _now():
     return datetime.now(timezone.utc).isoformat()
@@ -19,10 +18,9 @@ class JobManager:
         self.store = store
         self.root = store.root / 'jobs'; self.root.mkdir(exist_ok=True)
         self._lease = (self.root / '.server.lock').open('a')
-        try: fcntl.flock(self._lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
+        if not _try_lock_file(self._lease):
             self._lease.close()
-            raise AnalysisError('a workbench server already owns this workspace') from exc
+            raise AnalysisError('a workbench server already owns this workspace')
         self._lock = threading.RLock(); self._stop = threading.Event()
         self._queue = queue.Queue(maxsize=capacity); self._events = {}; self._records = {}
         for path in sorted(self.root.glob('job-*.json')):
@@ -96,14 +94,18 @@ class JobManager:
                     with self.store._transaction():
                         if self.store.load(row['analysis_id'])['revision_sha256']!=row['input_revision_sha256']:
                             raise AnalysisError('case changed after submission; review and resubmit')
-                        def process_started(process):
-                            # Expose only the registered module name, never command arguments or paths.
-                            args = process.args
-                            module = args[args.index('-m') + 1] if '-m' in args else 'scientific engine'
-                            self._progress(row, 'engine', 'Running ' + module)
-                        result=self.store.run(row['analysis_id'],cancel_event=event,
-                            on_process=process_started,
-                            on_progress=lambda stage, message: self._progress(row, stage, message))
+                    def process_started(process):
+                        # Expose only the registered module name, never command arguments or paths.
+                        args = process.args
+                        module = args[args.index('-m') + 1] if '-m' in args else 'scientific engine'
+                        self._progress(row, 'engine', 'Running ' + module)
+                    # The store takes its lock only to claim and to record the run, and
+                    # re-checks the submitted revision when it claims; holding the lock
+                    # here would block every other case for the whole run.
+                    result=self.store.run(row['analysis_id'],cancel_event=event,
+                        on_process=process_started,
+                        on_progress=lambda stage, message: self._progress(row, stage, message),
+                        expected_revision_sha256=row['input_revision_sha256'])
                     with self._lock:
                         row.update(state=result['status'],run_id=result['run_id'],error=result.get('error',''))
                 except Exception as exc:
@@ -118,7 +120,7 @@ class JobManager:
                 for row in self._records.values():
                     if row['state'] in {'queued','running'}:
                         row.update(state='interrupted',finished_at=_now(),error='Server stopped; resubmit deliberately.');self._save(row)
-            fcntl.flock(self._lease,fcntl.LOCK_UN);self._lease.close()
+            _unlock_file(self._lease);self._lease.close()
 
     def close(self):
         self._stop.set()
