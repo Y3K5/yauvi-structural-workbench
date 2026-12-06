@@ -654,6 +654,43 @@ def tool_readiness(workspace: str | Path) -> list[dict[str, Any]]:
     return rows
 
 
+# ActState finds a structure by the UniProt accession in its annotation table
+# (actstate.io.find_structure), not by the case's free-text subject name. Keep
+# these aliases in step with actstate.io.COLUMN_ALIASES["accession"].
+_ACTSTATE_ACCESSION_COLUMNS = ("accession", "Entry", "entry", "protein_id", "id")
+_SAFE_ACCESSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+
+
+def _actstate_structure_accession(annotation_tsv: Path, subject_id: str) -> str:
+    """Name the supplied structure so ActState matches it to the right protein.
+
+    The case holds one structure. If the annotation table lists one accession,
+    the structure belongs to it; if it lists several, the case subject must
+    name one of them. Anything else is ambiguous and blocks the run rather than
+    letting ActState report "no structure supplied" for a structure that was.
+    """
+    with annotation_tsv.open(encoding="utf-8", newline="") as handle:
+        reader = csv.DictReader(handle, delimiter="\t")
+        present = {name.strip(): name for name in (reader.fieldnames or [])}
+        column = next((present[a] for a in _ACTSTATE_ACCESSION_COLUMNS if a in present), None)
+        if column is None:
+            raise AnalysisError("UniProt annotation table has no accession column; expected one of: "
+                                + ", ".join(_ACTSTATE_ACCESSION_COLUMNS))
+        accessions = sorted({(row.get(column) or "").strip() for row in reader} - {""})
+    if subject_id.strip() in accessions:
+        chosen = subject_id.strip()
+    elif len(accessions) == 1:
+        chosen = accessions[0]
+    elif not accessions:
+        raise AnalysisError("UniProt annotation table declares no accessions")
+    else:
+        raise AnalysisError("UniProt annotation table lists several accessions and the case subject names none of them; "
+                            "set the subject to the accession the structure belongs to")
+    if not _SAFE_ACCESSION.fullmatch(chosen):
+        raise AnalysisError(f"annotation accession is not usable as a file name: {chosen!r}")
+    return chosen
+
+
 def _serialized(method):
     @wraps(method)
     def guarded(self, *args, **kwargs):
@@ -1788,7 +1825,8 @@ class StructuralAnalysisStore:
                 else:
                     shutil.copyfile(annotation, act_input / "annotations.tsv")
                 fasta = self._one(inputs, "reference_fasta"); shutil.copyfile(fasta, act_input / "sequences.fasta")
-                shutil.copyfile(structure, structures / f"{manifest['subject_id']}{structure.suffix or '.pdb'}")
+                accession = _actstate_structure_accession(act_input / "annotations.tsv", manifest["subject_id"])
+                shutil.copyfile(structure, structures / f"{accession}{structure.suffix or '.pdb'}")
                 command = [sys.executable, "-m", "actstate.cli", "run", "--in", str(act_input), "--out", str(act_output)]
                 acode = self._execute(command, cwd=self.source_root, log_path=run_dir / "logs" / "actstate.log", cancel_event=cancel_event, on_process=on_process)
                 steps.append({"module_id": "activity_state", "exit_code": acode}); codes.append(acode)
@@ -1876,6 +1914,17 @@ class StructuralAnalysisStore:
                         if _sha_file(path) != expected:
                             raise AnalysisError("completed run checksum mismatch; preserve it and investigate")
                     progress("reused", "Verified checksums; reusing an identical completed run")
+                    # The reused run is now the case's current result: point
+                    # the case at it so report and export follow, not at
+                    # whichever different run happened to execute last.
+                    # Preflight just set the state to "validated"; restore the
+                    # run's status. Only a change of current run is a new revision.
+                    manifest = self.load(analysis_id)
+                    if manifest.get("latest_run_id") != run_id:
+                        manifest["latest_run_id"] = run_id
+                        manifest["revision"] = int(manifest["revision"]) + 1
+                    manifest["state"] = existing["status"]
+                    self._commit(self._case_dir(analysis_id), manifest)
                     return existing
             # Failed, cancelled and interrupted attempts stay immutable and are
             # never returned as a successful cache hit.
