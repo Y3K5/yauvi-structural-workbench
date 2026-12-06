@@ -118,6 +118,17 @@ accessible surface area, including named FreeSASA calculations [@freesasa]. SF-C
 [@diamond] as separate structural and sequence legs against checksum-pinned
 reference universes.
 
+A typical StructQC call binds one chain of a downloaded structure to its UniProt
+sequence and records where the file came from:
+
+```bash
+structqc run --structure 2vb1.cif --reference-fasta P00698.fasta \
+  --provenance provenance.json --chain A --out 2vb1-qc
+```
+
+For hen egg-white lysozyme (PDB 2VB1) it reports all 129 mature residues present
+and that file residue 1 is UniProt position 19, after the signal peptide.
+
 Completed or scientifically incomplete runs emit `REPORT_DATA.json`, printable
 `REPORT.html`, a deterministic `RAW_EVIDENCE.zip`, checksums, and the canonical
 run manifest. Display rounding never modifies the underlying scientific values.
@@ -141,12 +152,9 @@ on 18 September 2026 (commit
 release-blocking panels: 14 ABL cases and one control; 16 coordinate-quality cases
 and two controls; 16 functional-site cases and one control; 16 assembly cases;
 and 16 SF-CSA cases. Its seven successful runners covered macOS and Ubuntu on
-Python 3.10–3.12 and Ubuntu arm64 on Python 3.12. The retained aggregate execution
-report records 67 of 110 cases across five executed panels and predates the
-SF-CSA result; this is not the adopted-record count or a summary of that later
-run. These results belong to the cited commit and do not qualify later commits.
-Membrane orientation is research-only and
-non-blocking; its beta-barrel accuracy gate failed, so no accuracy claim is made.
+Python 3.10–3.12 and Ubuntu arm64 on Python 3.12. These results belong to the
+cited commit and do not qualify later commits. Membrane orientation is
+research-only and non-blocking; its beta-barrel accuracy gate failed, so no accuracy claim is made.
 
 SF-CSA's no-false-promotion bound is labelled definitional, not scientific: its
 analogy and unrelated strata are defined as different superfamily and the
@@ -161,13 +169,22 @@ per-case results; missing or incompatible evidence blocks qualification.
 
 # Research impact statement
 
-The public benchmark collection demonstrates the workflows on curated
-structural cases. In a public-data case study, the author used StructQC to
-compare two deposited human carbonic anhydrase II structures (PDB 2POW and 4RN4)
-against the UniProt P00918 reference sequence, with locked inputs, a
-predeclared protocol, and reported limits; the report and reproduction
-instructions are distributed with the software. This is developer research use,
-not independent adoption or biological validation.
+In a public-data case study, the author used StructQC to compare chain A of two
+deposited human carbonic anhydrase II structures (PDB 2POW and 4RN4) with the
+UniProt P00918 reference sequence under a predeclared, hash-locked protocol.
+Both chains are identical to the reference at every mapped position; they
+cover 98.8% and 99.2% of it, missing positions 1–3 and 1–2 respectively. The
+report, protocol, and reproduction script are distributed with the software, and
+a continuous-integration job re-runs the case on Linux and macOS across Python
+3.10–3.13 and byte-compares every output.
+
+Beyond that case, the documentation records 60 worked examples on well-known
+public structures (70 PDB entries, ten per workflow; 59 ran and one input could
+not be obtained), each with its command, outcome, and limits. These document
+usage, not accuracy. An external
+contributor made State Atlas classification deterministic when reference
+scores tie (pull request 6). The case study is developer research use; no
+independent adoption or biological validation is claimed.
 
 # Limitations
 

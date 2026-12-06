@@ -10,7 +10,7 @@ current draft and records do not authorize a public release or submission.
   build-versus-contribute justification, Software design, Validation and
   research use, Research impact statement, Limitations, AI usage disclosure,
   Conflicts of interest and funding, Acknowledgements, and References.
-- The current body is 1,631 whitespace-delimited words after excluding YAML
+- The current body is 1,672 whitespace-delimited words after excluding YAML
   front matter, the `# References` section, and image-caption lines; section
   headings are included. This is within the 750–1,750-word range; the count does
   not replace review of the final compiled manuscript.
@@ -68,8 +68,9 @@ current draft and records do not authorize a public release or submission.
   its hash, inputs, environment, outputs, and discrepancies. This does not
   retroactively change the historical CI record.
 - Have the author review scientific claims, citations, author metadata,
-  acknowledgements, funding, conflicts, and the AI disclosure. The current
-  manuscript explicitly records that human review is pending.
+  acknowledgements, funding, and conflicts. The AI usage disclosure was
+  completed with the author on 6 December 2026 and records the author's review
+  of AI-assisted output.
 - Resolve remaining third-party attribution questions and ensure notices match
   the sources actually used. Keep any unresolved licensing decision visible.
 - Review the successful draft rendering and build record above, complete the
