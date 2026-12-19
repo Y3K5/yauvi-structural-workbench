@@ -38,7 +38,7 @@ yet listed in `--help`.
 | Option | Effect |
 |---|---|
 | `--model N` | Read model `N`, numbered as in the file. |
-| `--atom-scope as_read`, `no_waters` or `polymer_only` | Name what counts as contact and surface. `no_waters` leaves out water; `polymer_only` keeps only amino-acid and nucleotide residues, with modified ones recognised by name. A named scope other than `as_read` uses the same atoms for contacts and for both surface values, and asks FreeSASA to read the HETATM records it kept. The result gains `atom_selection`. |
+| `--atom-scope as_read`, `no_waters` or `polymer_only` | Name what counts as contact and surface. `no_waters` leaves out water; `polymer_only` keeps only amino-acid and nucleotide residues, taken from the file's own polymer labels in mmCIF, and by name in PDB files. A named scope other than `as_read` uses the same atoms for contacts and for both surface values, and asks FreeSASA to read the HETATM records it kept. The result gains `atom_selection`. |
 | `--report-unresolved` | Add `unresolved_residues`: chain breaks, unobserved residues the file declares, and which of them sit next to the interface. `complete` is unchanged. |
 
 Python callers pass `model`, `atom_scope` and `report_unresolved` to `analyze`.

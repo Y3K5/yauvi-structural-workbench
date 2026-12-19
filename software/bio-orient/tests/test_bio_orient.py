@@ -284,7 +284,7 @@ def test_workbench_reports_export_and_review_flags_are_nonblocking(tmp_path):
     from yauvi_platform.structural_workbench import StructuralAnalysisStore
     s,p,r=fixture(tmp_path,reflect=True)
     provenance=dump(tmp_path/"provenance.json",{"class":"predicted","method":"Synthetic software control"})
-    validation=dump(tmp_path/"validation.json",{"method":"Synthetic validator fixture, no biological validation","clashscore":0})
+    validation=dump(tmp_path/"validation.json",{"method":"Synthetic validator fixture, no biological validation","structure_sha256":digest(s),"clashscore":0})
     store=StructuralAnalysisStore(tmp_path)
     store.create("bio-case",analysis_type="bio_orient",question="Inspect synthetic adjacency",subject_id="Synthetic control")
     for role,path in [("structure",s),("patch_declaration",p),("chemical_reference",r),("chemical_component",tmp_path/"component.cif"),("provenance",provenance),("validation_report",validation)]:
@@ -300,3 +300,20 @@ def test_workbench_reports_export_and_review_flags_are_nonblocking(tmp_path):
         assert "outputs/bio_orient/BIO_ORIENT.json" in archive.namelist()
         assert "outputs/bio_orient/BIO_ORIENT_EDGES.tsv" in archive.namelist()
     assert store.run("bio-case")["run_id"]==run["run_id"]
+
+
+@pytest.mark.parametrize("name", ["HOH", "WAT", "DOD"])
+def test_crystal_waters_do_not_change_the_surface_or_become_neighbors(tmp_path, name):
+    s, p, _ = fixture(tmp_path)
+    dry = analyze(s, p)
+    text = s.read_text()
+    s.write_text(text.replace("END\n", pdb_line(20, "O", name, "A", 301, (0, 0, -2.8), "O")
+                              + pdb_line(21, "O", name, "A", 302, (-2.8, 0, 0), "O") + "END\n"))
+    declaration = json.loads(p.read_text())
+    declaration["binding"] = binding(load_scope(s))
+    dump(p, declaration)
+    wet = analyze(s, p)
+    assert wet["sides"][0]["solvent_exposure"] == dry["sides"][0]["solvent_exposure"]
+    assert wet["sides"][0]["surface_normal"] == dry["sides"][0]["surface_normal"]
+    assert [e["adjacent_object"] for e in wet["edges"]] == [e["adjacent_object"] for e in dry["edges"]]
+    assert [e["buried_sasa_A2"] for e in wet["edges"]] == [e["buried_sasa_A2"] for e in dry["edges"]]

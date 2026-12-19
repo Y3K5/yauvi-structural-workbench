@@ -98,10 +98,27 @@ def read_json(path: str | Path) -> Any:
         raise InputError(f"cannot read JSON {path}: {exc}") from exc
 
 
+def _mark_polymer_residues(structure, data) -> None:
+    """Record chain membership as the mmCIF file states it.
+
+    A free amino acid can carry an ordinary residue name, and a modified residue inside a
+    chain can carry an unlisted one, so a name cannot settle it. label_seq_id can: it is
+    blank for anything outside the polymer. A file that leaves it blank for every atom says
+    nothing about membership, and the name rule is kept for it.
+    """
+    polymer = {int(serial) for serial, label in zip(data.get("_atom_site.id", []), data.get("_atom_site.label_seq_id", []))
+               if label not in {".", "?"}}
+    if polymer:
+        for residue in structure.get_residues():
+            residue.xtra["polymer"] = any(atom.serial_number in polymer for atom in residue)
+
+
 def _load(path: Path):
     try:
         parser = MMCIFParser(QUIET=True) if path.name.lower().endswith((".cif", ".mmcif")) else PDBParser(QUIET=True)
         structure = parser.get_structure("assembly", str(path))
+        if isinstance(parser, MMCIFParser):
+            _mark_polymer_residues(structure, parser._mmcif_dict)
         model = next(structure.get_models())
         return structure, model
     except Exception as exc:
@@ -282,11 +299,13 @@ def _is_hydrogen(atom) -> bool:
 
 
 def _residue_class(residue) -> str:
-    """water, polymer, or ligand_or_ion, from the record type and the residue name."""
+    """water, polymer, or ligand_or_ion, from the mmCIF polymer labels, else the record type and the residue name."""
     flag = str(residue.id[0])
     name = str(residue.resname).strip().upper()
     if flag == "W" or name in WATER_NAMES:
         return "water"
+    if "polymer" in residue.xtra:
+        return "polymer" if residue.xtra["polymer"] else "ligand_or_ion"
     if flag == " " or name in MODIFIED_POLYMER_NAMES:
         return "polymer"
     return "ligand_or_ion"

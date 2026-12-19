@@ -512,3 +512,53 @@ def test_real_freesasa_gives_the_same_surface_for_multi_letter_chain_names(tmp_p
                     expected_chains=["B", "A-2"])
     assert multi["methods"]["sasa"] == one_letter["methods"]["sasa"] == "freesasa_lee_richards_default_single_thread"
     assert multi["surface"] == one_letter["surface"]
+
+
+def _cif_text(rows, labels=True):
+    """A small mmCIF. Each row: record, atom, residue, chain, number, sequence label ('.' = not in the polymer), xyz, element."""
+    keys = ["group_PDB", "id", "type_symbol", "label_atom_id", "label_alt_id", "label_comp_id", "label_asym_id",
+            "label_entity_id", "label_seq_id", "pdbx_PDB_ins_code", "Cartn_x", "Cartn_y", "Cartn_z", "occupancy",
+            "B_iso_or_equiv", "auth_seq_id", "auth_asym_id", "pdbx_PDB_model_num"]
+    lines = ["data_synthetic", "loop_", *("_atom_site." + key for key in keys)]
+    for serial, (record, atom, name, chain, number, label, xyz, element) in enumerate(rows, 1):
+        lines.append(" ".join(map(str, [record, serial, element, atom, ".", name, chain, 1, label if labels else ".", "?",
+                                         *xyz, "1.00", "20.00", number, chain, 1])))
+    return "\n".join(lines) + "\n#\n"
+
+
+def _cif_residue(chain, number, label, name="ALA", y=0.0, record="ATOM"):
+    return [(record, atom, name, chain, number, label, (x, y, 0.0), element)
+            for atom, x, element in (("N", 0.0, "N"), ("CA", 1.45, "C"), ("C", 2.5, "C"), ("O", 3.1, "O"))]
+
+
+def _classes(tmp_path, text):
+    path = tmp_path / "entry.cif"
+    path.write_text(text)
+    _structure, model = core._load(path)
+    return {(r.get_parent().id, r.id[1]): core._residue_class(r) for r in model.get_residues()}
+
+
+def test_mmcif_polymer_labels_decide_what_belongs_to_a_chain(tmp_path):
+    rows = (_cif_residue("A", 1, 1) + _cif_residue("A", 2, 2, "ZZZ", 4.0, "HETATM")
+            + _cif_residue("A", 201, ".", "GLY", 12.0) + _cif_residue("A", 202, ".", "MSE", 20.0, "HETATM")
+            + [("HETATM", "O", "HOH", "A", 301, ".", (0.0, 30.0, 0.0), "O")])
+    assert _classes(tmp_path, _cif_text(rows)) == {
+        ("A", 1): "polymer", ("A", 2): "polymer",              # an unlisted modified residue inside the chain
+        ("A", 201): "ligand_or_ion", ("A", 202): "ligand_or_ion",  # free amino acids with ordinary names
+        ("A", 301): "water"}
+
+
+def test_a_free_amino_acid_is_left_out_of_polymer_only(tmp_path):
+    rows = _cif_residue("A", 1, 1) + _cif_residue("B", 1, 1, "GLY", 9.0) + _cif_residue("A", 201, ".", "GLY", 5.0)
+    default = _run(tmp_path, _cif_text(rows), name="assembly.cif")
+    assert {row["subject_resname"] for row in default["interfaces"]} == {"GLY"}  # the default selection is unchanged
+    polymer = _run(tmp_path, _cif_text(rows), name="assembly.cif", atom_scope="polymer_only")
+    assert polymer["interfaces"] == []
+    assert polymer["atom_selection"]["assembly_atoms_left_out_of_contacts"] == {
+        "hydrogen": 0, "water": 0, "ligand_or_ion": 4}
+
+
+def test_mmcif_without_any_polymer_label_falls_back_to_names(tmp_path):
+    # Some writers leave every label_seq_id blank. Blank everywhere says nothing about membership.
+    rows = _cif_residue("A", 1, 1) + _cif_residue("B", 1, 1, "GLY", 9.0)
+    assert set(_classes(tmp_path, _cif_text(rows, labels=False)).values()) == {"polymer"}

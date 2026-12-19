@@ -171,7 +171,9 @@ def analyze(structure_path, declaration_path, *, model_index=0, assembly_id="asu
     declaration["_structure_path"] = str(structure_path)
     membrane = _membrane(scope, declaration, topology, supporting)
     chemistry = check_scope(scope, chemical_reference)
-    heavy = [a for a in scope["atoms"] if a["elem"] not in {"H", "D"}]
+    # Crystal waters are solvent: counted as atoms they would bury the surface they sit on.
+    heavy = [a for a in scope["atoms"] if a["elem"] not in {"H", "D"}
+             and a["resn"].upper() not in {"HOH", "WAT", "H2O", "DOD", "D2O", "OH2"}]
     if not heavy:
         raise ValueError("No heavy atoms in the selected scope")
     coords = np.array([[a[k] for k in "xyz"] for a in heavy])

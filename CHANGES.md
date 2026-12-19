@@ -5,6 +5,17 @@ development tree, recorded so the provenance of the published state is explicit.
 
 ## Unreleased
 
+- Bio-Orient no longer counts crystal waters as solid neighbors. They made solvent
+  areas too small and filled the graph with water entries. On 41 public structures
+  the result now equals the earlier engine's result on the same files with the waters
+  deleted. `KNOWN_COMPLEX_CHECK.md` was recorded before this change and includes 456
+  waters; its object and relationship counts have not been rerun.
+
+- AssemblyContext takes chain membership in mmCIF files from the file's own polymer
+  labels, so a free amino acid is no longer read as part of a chain. This affects
+  `--atom-scope polymer_only` and `--report-unresolved`; the default result was
+  identical on 60 public structures. Software checks do not prove biology.
+
 - Added experimental domain-aware MemOrient estimates for supplied PDB coordinates,
   with a CLI command, local Workbench workflow, membrane overlay, and residue-zone report.
   The workflow remains outside the Mark 1 scientific qualification scope.
