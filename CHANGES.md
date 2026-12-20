@@ -5,6 +5,11 @@ development tree, recorded so the provenance of the published state is explicit.
 
 ## Unreleased
 
+- StructQC refuses a validation report that names another PDB entry or declares another
+  file checksum. Before, it imported the report of any protein without a word. Reports that
+  cannot be confirmed are still imported, and now say so. No qualification record, threshold
+  or collection version changes.
+
 - StructQC no longer counts a modified residue inside a chain as a chain break, and it
   finds a gap beside a residue without its C or N atom. Qualification v2 moves to
   collection 2.12, which also restates the 2V7A record in the adopted manifest:

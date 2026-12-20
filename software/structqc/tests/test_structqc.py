@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import hashlib
+import io
 import json
 from pathlib import Path
 
+import pytest
+
 from structqc.cli import main
-from structqc.core import analyze, read_validation_report, write_outputs
+from structqc.core import InputError, analyze, read_validation_report, write_outputs
 
 
 PDB = """\
@@ -251,3 +255,92 @@ def test_pae_must_match_the_selected_model_size(tmp_path):
     assert good["pae"]["state"] == "evaluated" and good["pae"]["size"] == size
     with pytest.raises(InputError, match=f"PAE is {size - 1} x {size - 1} but the selected model has {size}"):
         analyze(structure, pae=[[1.0] * (size - 1) for _ in range(size - 1)])
+
+
+def _entry_file(tmp_path, entry="1GFL", revisions=((9, "2026-01-02"), (10, "2026-08-12")), comment=""):
+    """The fixture as mmCIF, with an entry ID and a revision history."""
+    from Bio.PDB import MMCIFIO, PDBParser
+    writer, text = MMCIFIO(), io.StringIO()
+    writer.set_structure(PDBParser(QUIET=True).get_structure("x", io.StringIO(PDB)))
+    writer.save(text)
+    body = text.getvalue().split("\n", 1)[1]
+    rows = "".join(f"{number} {date}\n" for number, date in revisions)
+    path = tmp_path / "entry.cif"
+    path.write_text(f"{comment}data_{entry}\n_entry.id {entry}\n#\nloop_\n_pdbx_audit_revision_history.ordinal\n"
+                    f"_pdbx_audit_revision_history.revision_date\n{rows}#\n{body}")
+    return path
+
+
+def _report(tmp_path, entry="1GFL", number="10", date="2026-08-12", extra=""):
+    path = tmp_path / "report.xml"
+    path.write_text(f'<wwPDB-validation-information><Entry pdbid="{entry}" PDB-revision-number="{number}" '
+                    f'PDB-revision-date="{date}" clashscore="1"{extra}/></wwPDB-validation-information>')
+    return path
+
+
+def _external(structure, report):
+    doc = analyze(structure, validation_report=read_validation_report(report))
+    return doc["external_validation"], [w for w in doc["warnings"] if "validation report" in w]
+
+
+def test_the_report_of_another_entry_is_refused_and_writes_nothing(tmp_path, capsys):
+    source, report = _entry_file(tmp_path), _report(tmp_path, entry="2H5Q")
+    out = tmp_path / "out"
+    assert main(["run", "--structure", str(source), "--validation-report", str(report), "--out", str(out)]) == 2
+    said = capsys.readouterr().err
+    assert "1GFL" in said and "2H5Q" in said
+    assert not out.exists() or not any(out.iterdir())
+
+
+def test_the_report_of_another_entry_is_refused_for_a_pdb_file_too(tmp_path):
+    source = fixture(tmp_path)
+    source.write_text("HEADER    " + " " * 52 + "1GFL\n" + PDB)
+    with pytest.raises(InputError, match="entry mismatch"):
+        _external(source, _report(tmp_path, entry="2H5Q"))
+    external, warned = _external(source, _report(tmp_path))
+    assert external["identity"]["state"] == "entry_match_coordinates_unverified" and len(warned) == 1
+
+
+def test_the_same_entry_and_revision_is_imported_without_a_warning(tmp_path):
+    external, warned = _external(_entry_file(tmp_path), _report(tmp_path))
+    assert external["state"] == "imported" and external["metrics"] == {"clashscore": 1.0}
+    assert external["identity"]["state"] == "entry_and_revision_match" and not warned
+    assert "declared_identity" not in external
+
+
+@pytest.mark.parametrize("number,date", [("9", "2026-01-02"), ("10", "2026-01-02"), ("", "")])
+def test_another_or_unstated_revision_is_imported_with_a_warning(tmp_path, number, date):
+    external, warned = _external(_entry_file(tmp_path), _report(tmp_path, number=number, date=date))
+    assert external["state"] == "imported"
+    assert external["identity"]["state"] == "entry_match_coordinates_unverified" and len(warned) == 1
+
+
+def test_a_declared_checksum_decides_even_when_entry_and_revision_match(tmp_path):
+    source = _entry_file(tmp_path)
+    with pytest.raises(InputError, match="checksum mismatch"):
+        _external(source, _report(tmp_path, extra=f' structure_sha256="{"0" * 64}"'))
+    right = hashlib.sha256(source.read_bytes()).hexdigest()
+    external, warned = _external(source, _report(tmp_path, extra=f' structure_sha256="{right}"'))
+    assert external["identity"]["state"] == "declared_coordinate_hash_match" and not warned
+
+
+def test_the_short_and_long_form_of_a_pdb_id_are_one_entry(tmp_path):
+    both = ' extended_pdbid="pdb_00001gfl"'
+    assert _external(_entry_file(tmp_path), _report(tmp_path, extra=both))[0]["identity"]["state"] == "entry_and_revision_match"
+    long_file = _entry_file(tmp_path, entry="pdb_00001gfl", comment="# a comment first\n")
+    assert _external(long_file, _report(tmp_path))[0]["identity"]["state"] == "entry_and_revision_match"
+    with pytest.raises(InputError, match="entry mismatch"):
+        _external(long_file, _report(tmp_path, entry="2H5Q"))
+
+
+def test_a_report_that_names_nothing_is_imported_as_before_and_labeled(tmp_path):
+    report = tmp_path / "validation.json"
+    report.write_text('{"source": "invented", "clashscore": 2.5}')
+    external, warned = _external(fixture(tmp_path), report)
+    assert external["state"] == "imported" and external["metrics"] == {"clashscore": 2.5}
+    assert external["identity"]["state"] == "unverified" and not warned
+
+
+def test_a_report_for_a_file_that_names_no_entry_is_imported_with_a_warning(tmp_path):
+    external, warned = _external(fixture(tmp_path), _report(tmp_path))
+    assert external["state"] == "imported" and external["identity"]["state"] == "unverified" and len(warned) == 1

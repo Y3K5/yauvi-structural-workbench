@@ -62,6 +62,25 @@ checks do not prove biology.
   when it should not; no number changes, saved records carry the warning, and the fix waits
   for the next collection version.
 
+## Which structure a validation report describes — 2026-12-20
+
+A report given with `--validation-report` is compared with the structure file.
+`external_validation.identity.state` says what was found:
+
+- `declared_coordinate_hash_match`: the report declares the SHA-256 of this exact file
+  (`structure_sha256` or `coordinate_sha256`).
+- `entry_and_revision_match`: the PDB entry, revision number and revision date all match the
+  mmCIF file. An edited copy keeps the same header, so this is not proof of the exact file.
+- `entry_match_coordinates_unverified`: the same entry, at another or an unstated revision.
+  The run writes a warning.
+- `unverified`: nothing confirms the match. If the report names an entry, the run writes a
+  warning.
+
+A report that names another PDB entry, or declares another checksum, is refused with exit
+code 2. The short and the long form of a PDB ID (`1omp`, `pdb_00001omp`) are the same entry.
+`--require-external-validation` still asks only whether a report was imported; read the state
+above to see how well it is matched. Nothing here authenticates the validator.
+
 ## Structure profile — 2026-11-28
 
 `structqc profile` writes `STRUCTURE_PROFILE.json`: what kind of structure file this is,

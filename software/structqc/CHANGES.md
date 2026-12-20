@@ -1,3 +1,16 @@
+## 2026-12-20 — a validation report of another protein is refused
+
+- `run` and `analyze` compare the validation report with the structure. Before, the report of
+  any entry was imported without a word. A report that names another PDB entry, or declares
+  another file checksum, is now refused (exit code 2).
+- `external_validation.identity` is new. It says whether the report matches by exact checksum,
+  by entry and revision, by entry only, or not at all. A report that names an entry the file
+  does not confirm also brings a warning.
+- A report that names nothing is imported as before, and is labeled `unverified`. Metrics,
+  other output fields and exit codes are unchanged, and no output changes without a report.
+- No qualification record, threshold or collection version changes. Software checks do not
+  prove biology.
+
 ## 2026-12-19 — a modified residue is not a chain break
 
 - `chain_breaks` is counted along the bonded chain. A modified residue that the sequence

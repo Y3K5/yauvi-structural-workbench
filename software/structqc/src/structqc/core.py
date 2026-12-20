@@ -134,6 +134,89 @@ def read_json(path: str | Path | None) -> Any:
         raise InputError(f"cannot read JSON {path}: {exc}") from exc
 
 
+def _pdb_id(value: Any) -> str | None:
+    """A PDB ID in its short form, so ``pdb_00001omp`` and ``1omp`` are both ``1OMP``. None for anything else."""
+    text = str(value or "").strip().upper()
+    short = re.fullmatch(r"(?:PDB_0000)?([1-9][A-Z0-9]{3})", text)
+    return short.group(1) if short else text if re.fullmatch(r"PDB_[A-Z0-9]{8}", text) else None
+
+
+def _declared_identity(fields: Mapping[str, Any], found: dict[str, set]) -> None:
+    """Collect what a report says it describes: an entry, a revision of it, or the exact coordinate bytes."""
+    for key in ("pdbid", "pdb_id", "extended_pdbid"):
+        if _pdb_id(fields.get(key)):
+            found["entry_ids"].add(_pdb_id(fields[key]))
+    for key in ("structure_sha256", "coordinate_sha256"):
+        if fields.get(key) not in (None, ""):
+            found["coordinate_sha256"].add(str(fields[key]).strip().lower())
+    revision = tuple(str(fields.get(key) or "").strip() for key in ("PDB-revision-number", "PDB-revision-date"))
+    if any(revision):
+        found["revisions"].add(revision)
+
+
+def _coordinate_identity(path: Path) -> tuple[str | None, list[str] | None]:
+    """The PDB entry and its latest revision (number, date), as the coordinate file states them."""
+    with path.open(encoding="utf-8", errors="replace") as handle:
+        lines = handle.read(8000).splitlines()
+    first = next((line for line in lines if line.strip() and not line.startswith("#")), "")
+    if not first.lower().startswith("data_"):
+        entries = {_pdb_id(line[62:66]) for line in lines if line.startswith("HEADER")} - {None}
+        return (entries.pop() if len(entries) == 1 else None), None
+    document = MMCIF2Dict(str(path))
+
+    def column(name: str) -> list[str]:
+        value = document.get(name, [])
+        return [value] if isinstance(value, str) else value
+
+    entries = column("_entry.id")
+    history = [(int(number), date.strip()) for number, date in zip(
+        column("_pdbx_audit_revision_history.ordinal"),
+        column("_pdbx_audit_revision_history.revision_date")) if number.isdigit()]
+    return (_pdb_id(entries[0]) if len(entries) == 1 else None,
+            [str(max(history)[0]), max(history)[1]] if history else None)
+
+
+def check_report_identity(report: Mapping[str, Any], structure: str | Path) -> tuple[dict[str, Any], list[str]]:
+    """Compare a validation report with the structure it was supplied for.
+
+    A report that names another entry, or other coordinate bytes, is refused. Anything less than a
+    match is kept and labeled, because many valid reports name nothing. Returns the report and warnings.
+    """
+    path = Path(structure)
+    result = dict(report)
+    declared = result.pop("declared_identity", None) or {}
+    ids, hashes = set(declared.get("entry_ids", [])), set(declared.get("coordinate_sha256", []))
+    revisions = [list(r) for r in declared.get("revisions", [])]
+    entry, revision = _coordinate_identity(path)
+    if entry and ids and ids != {entry}:
+        raise InputError(f"validation report entry mismatch: the structure is {entry}, "
+                         f"the report describes {', '.join(sorted(ids))}")
+    actual = sha256(path)
+    if hashes and hashes != {actual}:
+        raise InputError("validation report checksum mismatch: the report was made for a different coordinate file")
+    same_entry = bool(entry) and ids == {entry}
+    warnings: list[str] = []
+    if hashes:
+        state, limit = "declared_coordinate_hash_match", (
+            "The report declares these exact coordinate bytes. That does not authenticate the validator.")
+    elif same_entry and revision is not None and revisions == [revision]:
+        state, limit = "entry_and_revision_match", (
+            "The report matches by entry and revision, not by exact file; an edited copy keeps the same header.")
+    else:
+        state = "entry_match_coordinates_unverified" if same_entry else "unverified"
+        limit = "Nothing confirms that the report describes these exact coordinates."
+        if ids:
+            named = ", ".join(sorted(ids)) + (f" revision {revisions[0][0]}" if len(revisions) == 1 and revisions[0][0] else "")
+            stated = (entry or "no PDB entry") + (f" revision {revision[0]}" if entry and revision else "")
+            warnings.append(f"The validation report describes {named}; the structure file states {stated}. "
+                            "The match between them is not confirmed.")
+    result["identity"] = {"state": state, "coordinate_entry_id": entry, "report_entry_ids": sorted(ids),
+                          "coordinate_revision": revision, "report_revisions": revisions,
+                          "coordinate_sha256": actual}
+    result["limitations"] = [*report.get("limitations", []), limit]
+    return result, warnings
+
+
 def read_validation_report(path: str | Path | None) -> dict[str, Any] | None:
     """Import a checksum-bound validation summary without reinterpreting its scores."""
     if path is None:
@@ -147,6 +230,7 @@ def read_validation_report(path: str | Path | None) -> dict[str, Any] | None:
         suffix = ".xml" if raw.lstrip().startswith(b"<") else ".json"
     candidates: dict[str, Any] = {}
     imported_chirality: list[dict[str, Any]] = []
+    declared: dict[str, set] = {"entry_ids": set(), "coordinate_sha256": set(), "revisions": set()}
     if suffix == ".json":
         try:
             document = json.loads(raw)
@@ -162,13 +246,18 @@ def read_validation_report(path: str | Path | None) -> dict[str, Any] | None:
             elif isinstance(value, (int, float)) and not isinstance(value, bool):
                 candidates[prefix.lower()] = value
         walk(document)
+        if isinstance(document, Mapping):
+            _declared_identity(document, declared)
     elif suffix == ".xml":
         try:
             root = ET.fromstring(raw)
         except ET.ParseError as exc:
             raise InputError(f"validation XML cannot be parsed: {exc}") from exc
+        _declared_identity(root.attrib, declared)
         for element in root.iter():
             tag = element.tag.rsplit("}", 1)[-1].lower()
+            if tag == "entry" and element is not root:
+                _declared_identity(element.attrib, declared)
             if any(word in tag for word in ("chiral", "stereo")):
                 imported_chirality.append({"tag": tag, "attributes": dict(element.attrib), "text": element.text})
             if element.text and element.text.strip():
@@ -212,6 +301,7 @@ def read_validation_report(path: str | Path | None) -> dict[str, Any] | None:
         "state": "imported", "format": suffix.removeprefix("."),
         "file_name": source.name, "sha256": hashlib.sha256(raw).hexdigest(),
         "metrics": metrics,
+        "declared_identity": {key: sorted(values) for key, values in declared.items()},
         "chirality_findings": {"state": "imported" if imported_chirality else "not_reported", "records": imported_chirality,
                                "scope": "Producing validator scope; separate from local CCD checks."},
         "limitations": ["Imported values retain the producing validator's definitions and are not recomputed by StructQC."],
@@ -429,6 +519,9 @@ def analyze(
         raise InputError("choose either one chain or per-chain mapping, not both")
     if not path.is_file():
         raise InputError(f"structure not found: {path}")
+    report_warnings: list[str] = []
+    if validation_report is not None:
+        validation_report, report_warnings = check_report_identity(validation_report, path)
     gemmi_metadata = _gemmi_metadata(path)
     try:
         structure, fmt = _parser(path)
@@ -441,6 +534,7 @@ def analyze(
         raise InputError(f"model index {model_index} is outside 0..{len(models)-1}")
 
     prov, warnings = _provenance(provenance, path)
+    warnings += report_warnings
     model = models[model_index]
     available_chains = sorted(str(c.id) for c in model)
     if chain and chain not in available_chains:
