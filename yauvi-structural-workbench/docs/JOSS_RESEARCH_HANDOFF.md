@@ -2,7 +2,10 @@
 
 This handoff records one completed local public-data worked analysis and the
 remaining author decisions. No participant pilot or independent-human review has
-occurred. Keep all work local until the author reviews the exact files and
+occurred.
+
+> **Update 2026-12-06:** The documented research-use case is now the Arg-gingipain RgpB from *Porphyromonas gingivalis* (the author's research target), superseding the carbonic anhydrase II example described below. The CA II analysis is retained as a validation case, not the research-use case. The RgpB case was run on 2026-12-06 on public inputs (RCSB 1CVR and 4IEF and the AlphaFold model of UniProt B2RKU0) through StructQC, structprep, StateAtlas and bio-orient; StateAtlas gave whole-chain Cα RMSD of ~0.99 Å between free and propeptide-bound mature RgpB and 0.69/0.99 Å between the AlphaFold model and the two crystals, and bio-orient recorded the catalytic His/Cys cleft (~82% buried). dockprep and pose-evidence did not apply (no docking runtime installed; the inhibitor is already resolved in the crystal). Worked outputs are recorded locally under `out-rgpb-case/` (gitignored, not part of the repository). Whether the RgpB case documents qualifying developer research use remains the author's decision; it is not independent-human use or biological validation.
+ Keep all work local until the author reviews the exact files and
 approves a specific release destination.
 
 ## Selected internal research-use target

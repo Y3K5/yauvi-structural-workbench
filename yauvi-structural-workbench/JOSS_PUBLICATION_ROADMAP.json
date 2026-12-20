@@ -10,8 +10,8 @@
       "state": "in_progress",
       "deliverables": [
         "Reconcile current paper and preparation documents with Qualification v2 collection 2.11 and retained CI evidence",
-        "Author review and assessment of the completed public-data structural-portfolio case study",
-        "Draft paper compiled successfully with Inara and visually reviewed across all six pages; author/editorial review remains",
+        "Author review and assessment of the RgpB (Porphyromonas gingivalis Arg-gingipain) worked research-use case, which supersedes the carbonic anhydrase II example (CA II retained as a validation case)",
+        "Paper revised 2026-12-06 to cover all fourteen command-line tools, current test/CI evidence, verified citations, and the RgpB case; recompile with Inara and complete author/editorial review",
         "Record author review of scientific claims, citations, disclosures, and final metadata",
         "Fresh isolated wheel installation and repeat public-case run are recorded; repeat if the later release artifact differs"
       ]
@@ -76,19 +76,49 @@
     },
     "research_use": {
       "state": "author_qualifying_use_assessment_pending",
-      "selected_internal_target": "public-data structural-portfolio case study",
+      "selected_internal_target": "RgpB (Porphyromonas gingivalis Arg-gingipain) worked case",
       "completed_local_case_study": true,
       "report": "../examples/structural-portfolio/PUBLIC_RESEARCH_REPORT.md",
       "protocol": "../examples/structural-portfolio/PUBLIC_RESEARCH_PROTOCOL.md",
       "independent_human_use_recorded": false,
-      "independent_adoption_required_by_joss": false
+      "independent_adoption_required_by_joss": false,
+      "superseded_target": "carbonic anhydrase II example (retained as a validation case, not research use)",
+      "rgpb_case": {
+        "run_date": "2026-12-06",
+        "public_inputs": [
+          "RCSB 1CVR",
+          "RCSB 4IEF",
+          "AlphaFold AF-B2RKU0-F1 (UniProt B2RKU0)"
+        ],
+        "tools_run": [
+          "structqc",
+          "structprep",
+          "state-atlas",
+          "bio-orient"
+        ],
+        "tools_not_applicable": {
+          "dockprep": "no docking runtime installed; inhibitor already resolved in crystal",
+          "pose-evidence": "no docking poses to import"
+        },
+        "worked_outputs_location": "out-rgpb-case/ (gitignored, not part of the repository)",
+        "note": "Whole-chain Ca RMSD and site burial were produced by the tools; per-residue cross-structure deviation is not a current tool output."
+      },
+      "validation_case_ca2": "../examples/structural-portfolio/ (carbonic anhydrase II; validation only)"
     },
     "manuscript_review": {
       "state": "author_scientific_and_editorial_review_pending",
-      "current_revision_compile": "Inara exited 0; all six pages visually inspected",
+      "current_revision_compile": "not recompiled with Inara since the 2026-12-06 revision",
       "review_pdf": "build/joss-preparation-2026-09-20/paper-review-2026-09-20.pdf",
       "build_record": "evidence/preparation-2026-09-20/PAPER_BUILD.json",
-      "remaining": "Draft placeholders remain; author review of scientific claims, citations, disclosures, metadata, and final wording is pending; rebuild after revisions"
+      "remaining": "Recompile with Inara; author review of scientific claims, citations, disclosures, metadata, and final wording.",
+      "current_revision": "2026-12-06: 1,710 words; fourteen tools; current evidence; verified citations; RgpB research-use case"
+    },
+    "current_public_ci": {
+      "run_commit": "e2fb4db23752b3d6d37b95e7ec46edbe871a52a5",
+      "branch": "main",
+      "date": "2026-12-02",
+      "result": "reviewer gate, Qualification v2, and determinism jobs all passed",
+      "scope": "macOS and Ubuntu on Python 3.10-3.13 plus Ubuntu arm64; cross-OS/cross-Python byte-for-byte determinism check"
     }
   },
   "gates": [
@@ -102,7 +132,7 @@
       "gate_id": "offline_software_baseline",
       "label": "Recorded local software verification",
       "state": "passed",
-      "evidence": "OFFLINE_TESTS.json records 684 passed, 15 skipped, 5 deselected, 0 failures, and 0 errors. The separate five-case safety suite, installed-wheel reproduction, and browser flow are recorded independently."
+      "evidence": "A 2026-12-06 local offline run recorded 1,492 passed, 19 skipped, 5 deselected, 0 failures, and 0 errors across 28 suites (tools/run_structural_workbench_tests.py). OFFLINE_TESTS.json captured the earlier 684-passed 2026-09-20 figure."
     },
     {
       "gate_id": "public_history",
@@ -114,7 +144,7 @@
       "gate_id": "independent_use",
       "label": "Documented research use and external uptake",
       "state": "partial",
-      "evidence": "The public-data structural-portfolio case is complete and reproducible from an installed wheel. The author's assessment of whether it documents qualifying developer research use is pending; independent human use is not required by JOSS and none is recorded."
+      "evidence": "The RgpB worked case (StructQC, structprep, StateAtlas, bio-orient on RCSB 1CVR/4IEF and the AlphaFold B2RKU0 model) supersedes the CA II example as the research-use case; CA II is retained as a validation case. The author's assessment of whether the RgpB case documents qualifying developer research use is pending; independent human use is not required by JOSS and none is recorded."
     },
     {
       "gate_id": "license_audit",

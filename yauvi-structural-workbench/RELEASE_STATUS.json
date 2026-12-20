@@ -11,7 +11,7 @@
   "version_control": "public_git_repository",
   "public_history": "started_2026-08-27_below_six_month_requirement",
   "independent_install": "not_recorded",
-  "research_use_evidence": "not_recorded",
+  "research_use_evidence": "rgpb_case_complete_author_qualifying_assessment_pending",
   "core_workflows_required": 6,
   "qualification_policy": "all_five_mark_1_release_blocking_scopes_must_pass_qualification_v2_before_local_release_candidate_membrane_orientation_is_non_blocking_from_collection_2_4",
   "external_benchmarks": {
@@ -137,7 +137,29 @@
     "case_safety_tests": "preparation-2026-09-20/PUBLIC_CASE_SAFETY_TESTS.json",
     "research_case": "preparation-2026-09-20/PUBLIC_CASE_CASE_RESULTS.json",
     "privacy_review": "full_source_export_held_pending_owner_decision",
-    "paper_render": "current_pdf_compiled_and_six_pages_visually_checked_author_review_pending",
-    "paper_build": "preparation-2026-09-20/PAPER_BUILD.json"
+    "paper_render": "2026-12-06 revision (1,710 words, fourteen tools, RgpB case, verified citations); not recompiled with Inara since this revision; author review pending",
+    "paper_build": "preparation-2026-09-20/PAPER_BUILD.json",
+    "research_use_case_current": "RgpB worked case recorded locally in out-rgpb-case/ (gitignored); CA II retained as a validation case; author qualifying-use assessment pending"
+  },
+  "research_use_case": {
+    "current": "RgpB (Porphyromonas gingivalis Arg-gingipain); author qualifying-use assessment pending",
+    "superseded": "carbonic anhydrase II (retained as a validation case, not research use)",
+    "run_date": "2026-12-06",
+    "public_inputs": [
+      "RCSB 1CVR",
+      "RCSB 4IEF",
+      "AlphaFold AF-B2RKU0-F1 (UniProt B2RKU0)"
+    ],
+    "tools_run": [
+      "structqc",
+      "structprep",
+      "state-atlas",
+      "bio-orient"
+    ],
+    "tools_not_applicable": [
+      "dockprep (no docking runtime; inhibitor already crystallized)",
+      "pose-evidence (no poses to import)"
+    ],
+    "worked_outputs_location": "out-rgpb-case/ (gitignored, not part of the repository)"
   }
 }
