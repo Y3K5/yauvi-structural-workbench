@@ -452,8 +452,8 @@ window.YAUVI_PUBLIC_SHOWCASE = {
       },
       "manuscript_review": {
         "build_record": "evidence/preparation-2026-09-20/PAPER_BUILD.json",
-        "current_revision": "2026-12-06: 1,710 words; fourteen tools; current evidence; verified citations; RgpB research-use case",
-        "current_revision_compile": "not recompiled with Inara since the 2026-12-06 revision",
+        "current_revision": "2026-12-09: 1,750 words (at the upper limit); fourteen tools; StateAtlas per-residue deviation; current evidence; verified citations; RgpB research-use case",
+        "current_revision_compile": "not recompiled with Inara since the 2026-12-09 revision",
         "remaining": "Recompile with Inara; author review of scientific claims, citations, disclosures, metadata, and final wording.",
         "review_pdf": "build/joss-preparation-2026-09-20/paper-review-2026-09-20.pdf",
         "state": "author_scientific_and_editorial_review_pending"
@@ -512,7 +512,7 @@ window.YAUVI_PUBLIC_SHOWCASE = {
         "state": "partial"
       },
       {
-        "evidence": "A 2026-12-06 local offline run recorded 1,492 passed, 19 skipped, 5 deselected, 0 failures, and 0 errors across 28 suites (tools/run_structural_workbench_tests.py). OFFLINE_TESTS.json captured the earlier 684-passed 2026-09-20 figure.",
+        "evidence": "A 2026-12-09 local offline run recorded 1,539 passed, 18 skipped, 5 deselected, 0 failures, and 0 errors across 28 suites (tools/run_structural_workbench_tests.py); a sandbox that forbids loopback sockets skips one more launcher test. OFFLINE_TESTS.json captured the earlier 684-passed 2026-09-20 figure.",
         "gate_id": "offline_software_baseline",
         "label": "Recorded local software verification",
         "state": "passed"

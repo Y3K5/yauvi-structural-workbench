@@ -67,8 +67,7 @@ YAUVI's contribution is a case and reporting contract shared across independent
 workflows: exact input identity and residue mapping, provenance, fail-closed
 preflight, separate evidence dimensions, deterministic reports, and claim
 ceilings. The browser workbench makes these contracts accessible across engines.
-This adds packaging and adapter maintenance; reusable numerical or parsing
-improvements should still go upstream.
+This adds packaging and adapter maintenance.
 
 # Software design
 
@@ -84,24 +83,14 @@ command-line commands call the same case service, which keeps the interface from
 becoming a second scientific implementation. Parameter edits preserve earlier
 case revisions. Failed attempts remain inspectable and cannot satisfy a completed-run cache lookup. Reuse
 requires matching input, source-code, parameter, and runtime identities,
-together with intact output checksums. Task definitions declare the scientific
-question, accepted artifact types, format validator, source assistance,
-missing-evidence consequence, outputs, and claim ceiling. A source finder links
+together with intact output checksums. Task definitions declare each analysis's
+question, inputs, outputs, and claim ceiling. A source finder links
 input roles to official RCSB PDB [@rcsb], wwPDB validation [@gore], AlphaFold DB
 [@alphafolddb], UniProt [@uniprot], SIFTS, M-CSA, the PDB Chemical Component
 Dictionary [@pdbccd], ChEBI [@chebi], and OPM/PPM resources. Network access is
 disabled by default. When explicitly enabled, only registered artifact types and
 public identifiers can be acquired; cache acquisition and adoption into an
 analysis are separate operations.
-
-`structprep` precedes these analyses where crystallographic coordinates carry
-crystallisation additives, alternate locations, or assembly copies. It derives
-new coordinates rather than editing in place, records what it removed and why,
-and refuses to remove a component that contacts the polymer unless that
-component is named explicitly, so a silent change to interface geometry is not
-possible. It declares that its output is not ready for force-field work until a
-step that states a force field and pH has run. It answers no scientific question
-itself.
 
 ![Six structural evidence questions. StructQC binds identity, provenance and a SHA-256 before any analysis interprets the coordinates; the five analyses consume that manifest independently and their evidence is never combined.](figures/six-evidence-questions.png){#fig:questions width=100%}
 
@@ -113,7 +102,18 @@ chemistry. SIFTS provides a reference resource for sequence-to-structure mapping
 helix-axis paths, with OPM/PPM retained as an external comparison standard
 [@opm]. StateAtlas uses exact declared residue equivalences for the candidate
 ABL-family Mark 1 scope, Kabsch superposition [@kabsch], RMSD/RMSF,
-deterministic clustering, and two-sided experimental references. SiteContext and
+deterministic clustering, and two-sided experimental references. The StateAtlas
+`per-residue` command adds C-alpha deviation at each shared reference
+position. Correspondence comes from global sequence alignment, which resolves
+offset numbering and modified residues such as CSD (an oxidised cysteine).
+Positions whose residue identity differs are flagged and kept out of conformational interpretation. Superposition
+may use one or more reference ranges. A noise floor comes from same-crystal
+copies, from reference pairs of independent crystals of the same state, or from
+both, in which case each threshold takes the larger value. The default applies one
+pooled 99th percentile to every residue; an opt-in per-position mode
+uses the larger of that position's copy deviation and the floor RMSD. Each
+residue records `above_noise_floor` and `interpretable`; residues within two observed residues of
+a chain terminus or chain break are not interpretable, with a reason. SiteContext and
 ActState keep annotation, observed chemistry, and geometric competence separate.
 Declared cofactors and observed non-solvent groups cannot establish occupancy
 without exact component identity and site proximity; that evidence remains
@@ -134,20 +134,19 @@ Meeko, or HADDOCK3 [@haddock] legs, with runtime absence recorded as a named
 blocked leg; its output is pose evidence, never affinity. `pose-evidence` imports
 local poses and reports clusters, contacts, clashes, and geometry proxies, with
 engine scores and units kept separate. `md-health` prepares immutable GROMACS
-[@gromacs] pilot inputs and inspects early-failure signals; it establishes no
-equilibrium, convergence, force-field suitability, or biological validity.
+[@gromacs] pilot inputs and inspects early-failure signals.
 
 Completed or scientifically incomplete runs emit `REPORT_DATA.json`, printable
 `REPORT.html`, a deterministic `RAW_EVIDENCE.zip`, checksums, and the canonical
-run manifest. Display rounding never modifies the underlying scientific values.
+run manifest.
 
 # Validation and research use
 
 The suite uses synthetic offline fixtures, schema tests, fail-closed boundary
 tests, transformation and ordering invariance tests, deterministic output
 comparisons, controller security tests, and standalone package tests. On macOS
-arm64 with Python 3.12, the offline suite runs 1,492 tests across 28 suites with
-19 skipped and zero failures. The public continuous-integration workflow was
+arm64 with Python 3.12, the offline suite runs 1,539 tests across 28 suites with
+18 skipped and zero failures. The public continuous-integration workflow was
 green on `main` on 2 December 2026, installing from source and running on macOS
 and Ubuntu for Python 3.10, 3.11, 3.12, and 3.13, plus Ubuntu arm64, with a
 cross-OS and cross-Python byte-for-byte determinism check. External scientific
@@ -159,12 +158,24 @@ interfaces, and SF-CSA, plus 16 beta-barrel membrane records. The alpha-helical
 membrane stratum remains unadopted and non-blocking. Reference classifications
 for ABL are informed by KinCore [@kincore]. Membrane orientation is research-only and non-blocking; its beta-barrel accuracy gate failed, so no accuracy claim is made.
 
-SF-CSA's no-false-promotion bound is labelled definitional, not scientific: its
-analogy and unrelated strata are defined as different superfamily and the
-classifier promotes only within a group, so the bound holds by construction.
-Adoption certifies that panel's recall and evidence-separation gates only.
+SF-CSA's no-false-promotion bound is definitional, not scientific: it holds by
+construction, and adoption certifies that panel's recall and evidence-separation
+gates only.
 
-The reproduction checker validates panels independently and requires workflow coverage, source and protocol identities, exact case IDs, controls, and per-case results; missing or incompatible evidence blocks qualification.
+A positive control tests whether `per-residue` detects a known conformational
+change. Chymotrypsinogen A (PDB 2CGA) was compared with alpha-chymotrypsin (PDB
+4CHA), superposed on a multi-range core excluding the activation regions, with a
+cross-crystal floor from two independent active-enzyme crystal forms (2GCH, 1YPH)
+pooled with two zymogen entries (2CGA, 7KTY). In default global mode, 11.7% of
+239 positions are flagged above the floor: Ile16, Val17 and Gly19, all five
+observed residues from 144 to 150, and seven of the eight from 186 to 193,
+including the oxyanion-hole residues Met192 and Gly193. The catalytic triad (His57, Asp102,
+Ser195) is not flagged. Ile16, Val17 and four residues of 145–150 lie at
+cleavage breaks and are reported as not interpretable. The S1 pocket (216–223) is
+only partly resolved (five of eight flagged), because the two zymogen crystals
+disagree there by up to 2.8 A. With the same floors, the opt-in per-position mode
+flags 29.3% of positions, including Ser195, so it is noisier with only two
+reference structures.
 
 ![Historical qualification evidence. Counts describe curated panels and retain reference, experimental and unexecuted distinctions; they are not toolkit accuracy.](figures/qualification-history.png){#fig:qualification width=100%}
 
@@ -174,20 +185,18 @@ The public benchmark collection demonstrates workflows on curated cases; it is
 not research impact by itself. A worked case on the author's research target,
 the Arg-gingipain RgpB from *Porphyromonas gingivalis*, exercises the suite
 end-to-end on public data. StructQC maps RCSB PDB 1CVR (mature RgpB, 2.0 A) and
-the mature chain of 4IEF (pro plus mature RgpB, 2.3 A), and the AlphaFold model
-of UniProt B2RKU0, to the B2RKU0 reference: the two crystals cover 0.59 and 0.57
-of the precursor at 0.99 and 0.98 identity, and the model covers it fully at a
-mean pLDDT of 90.4. StateAtlas Kabsch superposition over sequence-aligned
-C-alpha atoms gives 0.99 A between the free mature enzyme and the
-propeptide-bound mature domain, and 0.69 and 0.99 A between the model and the two
-crystals, so the propeptide does not grossly refold the mature domain and the
-model reproduces it. structprep derives analysis-ready coordinates and
-bio-orient records the His/Cys catalytic cleft, about 82% buried. Inputs are
-hash-locked and claim ceilings are explicit; the tools report whole-chain C-alpha
-RMSD, not per-residue cleft deviation, which is stated as a limit. Whether this
-constitutes documented developer research use for JOSS is an author decision.
-JOSS also requires more than six months of active public development; independent
-adoption is not a prerequisite.
+the mature chain of 4IEF (pro plus mature RgpB, 2.3 A) to the B2RKU0 reference:
+the two crystals cover 0.59 and 0.57 of the precursor at 0.99 and 0.98 identity.
+StateAtlas Kabsch superposition over sequence-aligned C-alpha atoms gives
+0.99 A between the free mature enzyme and
+the propeptide-bound mature domain, so the propeptide does not grossly refold
+the mature domain. structprep derives analysis-ready coordinates and
+bio-orient records the His/Cys catalytic cleft, about 82% buried.
+`per-residue` tests the catalytic cleft
+directly: His440 and Cys473 deviate by 0.23–0.28 A between mature 1CVR and each
+of the two mature-chain copies in 4IEF, below the same-crystal noise floor from
+those two copies (RMSD 0.24 A, 99th percentile 0.88 A). Neither is above the
+floor, consistent with the propeptide occluding a pre-formed site.
 
 
 # Limitations
@@ -202,25 +211,23 @@ mechanism.
 
 # AI usage disclosure
 
-OpenAI Codex assisted with implementation, tests, interface text, documentation,
-and manuscript drafting; Anthropic Claude assisted during earlier development.
-AI-assisted output was not accepted on trust. Every analysis is covered by the
-offline test suite above, which includes schema, fail-closed boundary, and
-invariance tests, and by the public cross-platform continuous-integration
-workflow and its byte-for-byte determinism check. Scientific behaviour is
-further bounded by the Qualification v2 panels, whose adoption gates are recorded
-against frozen evidence. The human author reviewed the code, manuscript, and
-claims, and remains responsible for originality, accuracy, licensing, and ethical
-and legal compliance. AI output is not treated as scientific evidence, and the
-author will handle editor and reviewer conversations without AI assistance,
-except translation where journal policy permits.
+OpenAI Codex and Anthropic Claude assisted with implementation, tests,
+interface text, documentation, and manuscript drafting. AI-assisted output was
+checked against the offline test suite, the continuous-integration determinism
+check, and the Qualification v2 panels described above. The human author
+reviewed the code, manuscript, and claims, and remains responsible for
+originality, accuracy, licensing, and ethical and legal compliance. AI output
+is not scientific evidence. The author will handle editor and reviewer
+conversations without AI assistance, except translation where journal policy
+permits.
 
-Model use was recovered from local session logs, not reconstructed from memory.
-OpenAI `gpt-5.6-sol`, `gpt-6-astra`, `gpt-reserve`, `gpt-5.6-luna`, and
-`gpt-5.4-mini`, and Anthropic `claude-opus-5`, appear across sessions between 25
-August and 7 September 2026. Development preceded this repository's public history
-(from 27 August 2026), so earlier assistance is not captured by a
-repository-scoped search; session counts record which models were invoked, not
+Model use was recovered from local session logs that name this repository,
+not reconstructed from memory. Between 25 August and 9 December 2026 they
+record OpenAI `gpt-5.6-sol`, `gpt-6-astra`, `gpt-reserve`, `gpt-5.6-luna`,
+`gpt-5.4-mini`, `gpt-6.2-sol`, `gpt-6.2-astra`, and `codex-auto-review`, and
+Anthropic `claude-opus-5`, `claude-opus-5-5`, `claude-sonnet-5-5`, and
+`claude-fable-5-2`. Earlier development preceded the public history (from 27
+August 2026) and is not captured; logs record which models were invoked, not
 how much any contributed, and no version was inferred where a record was absent.
 
 
@@ -233,7 +240,6 @@ author conducted it as an independent researcher.
 # Acknowledgements
 
 The project depends on the maintainers and data curators of its open scientific
-dependencies and public reference resources. Those projects must be cited
-independently when their methods or data are used.
+dependencies and public reference resources.
 
 # References

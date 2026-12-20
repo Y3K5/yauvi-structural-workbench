@@ -145,8 +145,8 @@ run manifest.
 The suite uses synthetic offline fixtures, schema tests, fail-closed boundary
 tests, transformation and ordering invariance tests, deterministic output
 comparisons, controller security tests, and standalone package tests. On macOS
-arm64 with Python 3.12, the offline suite runs 1,492 tests across 28 suites with
-19 skipped and zero failures. The public continuous-integration workflow was
+arm64 with Python 3.12, the offline suite runs 1,539 tests across 28 suites with
+18 skipped and zero failures. The public continuous-integration workflow was
 green on `main` on 2 December 2026, installing from source and running on macOS
 and Ubuntu for Python 3.10, 3.11, 3.12, and 3.13, plus Ubuntu arm64, with a
 cross-OS and cross-Python byte-for-byte determinism check. External scientific
@@ -211,22 +211,23 @@ mechanism.
 
 # AI usage disclosure
 
-OpenAI Codex assisted with implementation, tests, interface text, documentation,
-and manuscript drafting; Anthropic Claude assisted during earlier development.
-AI-assisted output was checked against the offline test suite, the
-continuous-integration determinism check, and the Qualification v2 panels
-described above. The human author reviewed the code, manuscript, and
-claims, and remains responsible for originality, accuracy, licensing, and ethical
-and legal compliance. The author will handle editor
-and reviewer conversations without AI assistance, except translation where
-journal policy permits.
+OpenAI Codex and Anthropic Claude assisted with implementation, tests,
+interface text, documentation, and manuscript drafting. AI-assisted output was
+checked against the offline test suite, the continuous-integration determinism
+check, and the Qualification v2 panels described above. The human author
+reviewed the code, manuscript, and claims, and remains responsible for
+originality, accuracy, licensing, and ethical and legal compliance. AI output
+is not scientific evidence. The author will handle editor and reviewer
+conversations without AI assistance, except translation where journal policy
+permits.
 
-Model use was recovered from local session logs, not reconstructed from memory.
-OpenAI `gpt-5.6-sol`, `gpt-6-astra`, `gpt-reserve`, `gpt-5.6-luna`, and
-`gpt-5.4-mini`, and Anthropic `claude-opus-5`, appear across sessions between 25
-August and 7 September 2026. Development preceded this repository's public history
-(from 27 August 2026), so earlier assistance is not captured by a
-repository-scoped search; session counts record which models were invoked, not
+Model use was recovered from local session logs that name this repository,
+not reconstructed from memory. Between 25 August and 9 December 2026 they
+record OpenAI `gpt-5.6-sol`, `gpt-6-astra`, `gpt-reserve`, `gpt-5.6-luna`,
+`gpt-5.4-mini`, `gpt-6.2-sol`, `gpt-6.2-astra`, and `codex-auto-review`, and
+Anthropic `claude-opus-5`, `claude-opus-5-5`, `claude-sonnet-5-5`, and
+`claude-fable-5-2`. Earlier development preceded the public history (from 27
+August 2026) and is not captured; logs record which models were invoked, not
 how much any contributed, and no version was inferred where a record was absent.
 
 

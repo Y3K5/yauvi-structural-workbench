@@ -10,7 +10,7 @@ current draft and records do not authorize a public release or submission.
   build-versus-contribute justification, Software design, Validation and
   research use, Research impact statement, Limitations, AI usage disclosure,
   Conflicts of interest and funding, Acknowledgements, and References.
-- The current body is 1,710 whitespace-delimited words after excluding YAML front matter, the `# References` section, and image-caption lines; section headings are included. This is within the 750–1,750-word range. The 2026-12-06 revision describes all fourteen command-line entry points and the RgpB research-use case; the count does not replace review of the final compiled manuscript.
+- The current body is 1,750 whitespace-delimited words after excluding YAML front matter, the `# References` section, and image-caption lines; section headings are included. This is within the 750–1,750-word range, at its upper limit, so any further addition needs an equal cut. The 2026-12-09 revision describes all fourteen command-line entry points, the StateAtlas per-residue deviation command, and the RgpB research-use case; the count does not replace review of the final compiled manuscript.
 - Qualification v2 collection 2.11 adopts 94 of 110 records across six panels:
   ABL 14, StructQC 16, functional-site context 16, assembly 16, SF-CSA 16, and
   beta-barrel membrane orientation 16. The alpha-helical membrane stratum is
@@ -20,7 +20,7 @@ current draft and records do not authorize a public release or submission.
   executed panels and predates the later SF-CSA result. It is a historical
   execution total, not the adopted-record count or a replacement for the later
   CI observation.
-- A local offline run on 2026-12-06 reported 1,492 passed, 19 skipped, 5 deselected, and zero failures or errors across 28 suites on macOS arm64 / Python 3.12.0, via `tools/run_structural_workbench_tests.py`. The earlier machine-readable record [`OFFLINE_TESTS.json`](../evidence/preparation-2026-09-20/OFFLINE_TESTS.json) captured 684 passed from the 2026-09-20 preparation and predates later test growth.
+- A local offline run on 2026-12-09 reported 1,539 passed, 18 skipped, 5 deselected, and zero failures or errors across 28 suites on macOS arm64 / Python 3.12.0, via `tools/run_structural_workbench_tests.py`. One launcher test skips itself where the machine forbids binding a loopback socket, so a sandboxed run reports 1,538 passed and 19 skipped. The earlier machine-readable record [`OFFLINE_TESTS.json`](../evidence/preparation-2026-09-20/OFFLINE_TESTS.json) captured 684 passed from the 2026-09-20 preparation and predates later test growth.
   A separate case-safety/input-validation suite reports 5 passed in
   [`PUBLIC_CASE_SAFETY_TESTS.json`](../evidence/preparation-2026-09-20/PUBLIC_CASE_SAFETY_TESTS.json);
   keep this count separate from the full offline suite.
@@ -32,7 +32,7 @@ current draft and records do not authorize a public release or submission.
   and the [research-use handoff](docs/JOSS_RESEARCH_HANDOFF.md). These checks
   establish software behavior and reproducibility, not scientific qualification
   or whether the author considers the case qualifying research use.
-- The manuscript describes the public workflow results as historical and makes no claim that they qualify any later uncommitted change. The 2026-12-06 revision is 1,710 words, covers all fourteen command-line tools, states the current test and CI evidence, adds verified citations (RCSB PDB, AlphaFold DB, UniProt, ChEBI, the PDB Chemical Component Dictionary, Kabsch, PDBx/mmCIF, and the docking and simulation engines) and replaces the wwPDB web citation with Gore et al. 2017. It has not yet been recompiled with Inara since this revision; the earlier build record is [PAPER_BUILD.json](../evidence/preparation-2026-09-20/PAPER_BUILD.json). The author should review scientific claims, citations, disclosures, and metadata, then rebuild and inspect the PDF.
+- The manuscript describes the public workflow results as historical and makes no claim that they qualify any later uncommitted change. The 2026-12-09 revision is 1,750 words, covers all fourteen command-line tools and the StateAtlas per-residue deviation command, states the current test and CI evidence, adds verified citations (RCSB PDB, AlphaFold DB, UniProt, ChEBI, the PDB Chemical Component Dictionary, Kabsch, PDBx/mmCIF, and the docking and simulation engines) and replaces the wwPDB web citation with Gore et al. 2017. It has not yet been recompiled with Inara since this revision; the earlier build record is [PAPER_BUILD.json](../evidence/preparation-2026-09-20/PAPER_BUILD.json). The author should review scientific claims, citations, disclosures, and metadata, then rebuild and inspect the PDF.
 
 ## Local preparation and author handoff
 
