@@ -615,10 +615,10 @@ options:
 Conformational-state resemblance against declared references.
 
 ```
-usage: state-atlas [-h] {describe,fetch,validate,run} ...
+usage: state-atlas [-h] {describe,fetch,validate,run,per-residue} ...
 
 positional arguments:
-  {describe,fetch,validate,run}
+  {describe,fetch,validate,run,per-residue}
 
 options:
   -h, --help            show this help message and exit
