@@ -537,7 +537,7 @@ def qualification_actions_run(observation: dict[str, Any]) -> tuple[str, str]:
 def qualification_table(summary: dict[str, Any], manifest: dict[str, Any], recon: dict[str, Any], observation: dict[str, Any]) -> dict[str, Any]:
     if manifest.get("collection_version") != "2.11" or recon["manifest"]["collection_version"] != "2.11":
         raise SystemExit("qualification figure expects collection 2.11")
-    if recon["manifest"]["sha256"] != sha256(REPO / "evidence/benchmarks/qualification-v2/PANEL_MANIFEST.json"):
+    if recon["manifest"]["sha256"] != sha256(REPO / "evidence/preparation-2026-09-20/PANEL_MANIFEST_2.11.json"):
         raise SystemExit("reconciliation panel-manifest checksum does not match the file")
     adopted = {panel["workflow"]: panel["adopted_records"] for panel in recon["panels"]}
     by_workflow = {panel["workflow"]: panel for panel in summary["panels"]}

@@ -20,7 +20,7 @@ The historical lock, measurements, and offline reproduction command remain in
 [`qualification-v1/`](../../evidence/benchmarks/qualification-v1/README.md).
 Those named cases are retained; their thresholds are not rewritten.
 
-The retained Qualification v2 source manifest is collection 2.11. It adopts 94
+The retained Qualification v2 source manifest is collection 2.12. It adopts 94
 of 110 required records across six panels: ABL StateAtlas (14), StructQC (16),
 functional-site context (16), AssemblyContext (16), SF-CSA (16), and beta-barrel
 MembraneOrient (16). The alpha-helical membrane stratum remains unadopted and

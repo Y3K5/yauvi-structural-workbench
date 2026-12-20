@@ -38,6 +38,55 @@ def _sequence_letter(residue):
     name = residue.resname.upper()
     return AA3.get(MODIFIED_PARENTS.get(name, name), "X")
 
+PEPTIDE_BREAK_A = 2.5  # C to N; a peptide bond is about 1.33 A
+CRO_BREAK_A = 1.9      # a bond into or out of the chromophore
+CA_BREAK_A = 4.2       # CA to CA where C or N is absent; the same limit AssemblyContext uses
+
+
+def _ports(residue):
+    """The atoms where the chain enters and leaves. A chromophore fused from three residues (CRO, CH6, GYS, NRQ and others)
+    has no N, CA and C of its own; the chain runs through its N1 and C3."""
+    fused = "N1" in residue and "C3" in residue and not all(a in residue for a in ("N", "CA", "C"))
+    return ("N1", "C3") if fused else ("N", "C")
+
+
+def _link(left, right):
+    """(is it a break, distance, atom names) between neighbors in a chain. None when no atom pair can decide it."""
+    out, into = _ports(left)[1], _ports(right)[0]
+    if out in left and into in right:
+        distance = float(np.linalg.norm(left[out].coord - right[into].coord))
+        limit = CRO_BREAK_A if (out, into) != ("C", "N") else PEPTIDE_BREAK_A
+        return distance > limit, distance, (out, into)
+    if "CA" in left and "CA" in right:
+        distance = float(np.linalg.norm(left["CA"].coord - right["CA"].coord))
+        return distance > CA_BREAK_A, distance, ("CA", "CA")
+    return None
+
+
+def _link_residues(chain, selected):
+    """The selected residues plus every other residue bonded into the same chain, in file order.
+
+    A residue the sequence map leaves out, such as an oxidized cysteine, still carries the chain. Counting across the
+    hole it leaves would report a break that is not there. A free ligand is bonded to nothing here, so it stays out."""
+    kept = {id(r) for r in selected}
+    inside = list(selected)
+    waiting = [r for r in chain if id(r) not in kept and r.id[0].strip() not in ("", "W")
+               and (_ports(r) != ("N", "C") or all(a in r for a in ("N", "CA", "C")))]
+    grew = True
+    while grew and waiting:
+        grew = False
+        for r in list(waiting):
+            into, out = _ports(r)
+            limit = CRO_BREAK_A if into == "N1" else 2.0
+            if any(("C" in q and np.linalg.norm(q["C"].coord - r[into].coord) <= limit)
+                   or ("N" in q and np.linalg.norm(r[out].coord - q["N"].coord) <= limit) for q in inside):
+                inside.append(r)
+                waiting.remove(r)
+                grew = True
+    chosen = {id(r) for r in inside}
+    return [r for r in chain if id(r) in chosen]
+
+
 def _coordinate_residues(chain):
     rows = list(chain)
     selected = []
@@ -458,8 +507,9 @@ def analyze(
     for chain_id, amino, observed in chain_entries:
         missing_backbone = 0
         nonstandard = 0
-        chain_breaks = 0
-        previous_c = None
+        # Counted along the bonded chain, so a modified residue the sequence map leaves out is not a gap.
+        links = _link_residues(model[chain_id], amino)
+        chain_breaks = sum(bool(found and found[0]) for found in map(_link, links, links[1:]))
         for local_index, residue in enumerate(amino):
             atoms = list(residue.get_atoms())
             names = {a.name for a in atoms}
@@ -468,11 +518,6 @@ def analyze(
             aa = _sequence_letter(residue)
             nonstandard += residue.resname.upper() not in AA3
             ca = residue["CA"] if "CA" in residue else None
-            if previous_c is not None and "N" in residue:
-                distance = float(np.linalg.norm(previous_c.coord - residue["N"].coord))
-                if distance > 2.5:
-                    chain_breaks += 1
-            previous_c = residue["C"] if "C" in residue else None
             b_factors = [float(a.bfactor) for a in atoms]
             altlocs = sorted({str(a.altloc).strip() for a in atoms if str(a.altloc).strip()})
             global_index = sequence_offset + local_index

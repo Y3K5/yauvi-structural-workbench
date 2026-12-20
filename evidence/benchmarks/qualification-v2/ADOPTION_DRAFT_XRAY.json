@@ -223,9 +223,10 @@
           "revision_note": "Restated in collection 2.10. PTR393, declared with parent TYR, is mapped by explicit_modified_parent_v1 (commit baa20fd) and was discarded when the 2026-08-29 expectation was measured. 270/271 = 0.99631 and 271/1130 = 0.239823; the mismatch count is unchanged at one, so the engineered T315I difference this record exists to surface still surfaces."
         },
         "chain_summary": {
-          "chain_breaks": 1,
+          "chain_breaks": 0,
           "missing_backbone_residues": 1,
-          "residues": 270
+          "residues": 271,
+          "revision_note": "Restated in collection 2.12. PTR393 is bonded on both sides, so it is one of the chain's residues and no break. These values are not gated."
         },
         "official_metric_import": {
           "state": "imported",

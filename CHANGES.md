@@ -5,6 +5,13 @@ development tree, recorded so the provenance of the published state is explicit.
 
 ## Unreleased
 
+- StructQC no longer counts a modified residue inside a chain as a chain break, and it
+  finds a gap beside a residue without its C or N atom. Qualification v2 moves to
+  collection 2.12, which also restates the 2V7A record in the adopted manifest:
+  collection 2.10 had restated it only in the draft. No gate or threshold changes. The
+  paper figure keeps reading the 2.11 manifest, now kept as
+  `evidence/preparation-2026-09-20/PANEL_MANIFEST_2.11.json`.
+
 - Bio-Orient no longer counts crystal waters as solid neighbors. They made solvent
   areas too small and filled the graph with water entries. On 41 public structures
   the result now equals the earlier engine's result on the same files with the waters

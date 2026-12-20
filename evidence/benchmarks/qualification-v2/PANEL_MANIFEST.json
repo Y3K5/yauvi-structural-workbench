@@ -1,7 +1,7 @@
 {
   "schema_version": "2.0",
   "collection_id": "yauvi-structural-public-qualification-v2",
-  "collection_version": "2.11",
+  "collection_version": "2.12",
   "manifest_state": "source_adoption_required",
   "immutability_policy": "Thresholds, expected labels, splits, and adopted source checksums are never edited in place. A scientific change requires a new collection version.",
   "threshold_revisions": [
@@ -272,6 +272,26 @@
       "rule_2_evidence": "sf_csa_gate_falsification.py reports 19 of 19 probes behaving as declared, and was itself mutation-tested on 2026-09-10: weakening computed_rbh_alone_does_not_promote or computed_rbh_reaches_function_label turns the corresponding negative probes red. It had been stale since 2026-08-31 and reported 13 of 17 until 7794dba brought it up to the panel it tests. It now runs in the offline suite.",
       "why_now": "The reproduction existed earlier and could not be read. Two defects in verify_cross_machine_reproduction.py stood in the way and were fixed in 2baeb80: panel validation sat inside the per-runner load, so an unadopted panel discarded the whole runner and all seven were unusable; and release_blocking_scopes entries are workflow:scope-label while the checker rebuilt workflow:stratum, so coverage never completed and no release-blocking panel could reach reproduced: true at all.",
       "what_this_does_not_certify": "Two of the panel's four gates are scientific results. analogy_or_unrelated_promoted_to_function_max = 0 is labelled definitional, not scientific: the strata are defined as different superfamily and classify_hit promotes only when qgroup == tgroup, so the bound is satisfied by the definition of the strata rather than by anything the module computed. Finding 7 records this in full. Adoption certifies the two recall gates and the evidence-separation gate; it does not convert the definitional bound into a specificity result, and the panel still carries zero controls."
+    },
+    {
+      "collection_version": "2.12",
+      "date": "2026-12-19",
+      "scope": "structure_qc engine correction, and one held_out x_ray record: v2-structqc-xray-held-2V7A. No threshold, gate, coverage rule, split or source checksum changes. No other record, panel or stratum is touched.",
+      "change": [
+        "structqc: chain_breaks is counted along the bonded chain. A modified residue that the sequence map leaves out, or a fused chromophore, is no longer counted as a break",
+        "structqc: a gap next to a residue without its C or N atom is now found, from a CA to CA distance over 4.2 A",
+        "v2-structqc-xray-held-2V7A expected_result.chain_summary.chain_breaks: 1 -> 0",
+        "v2-structqc-xray-held-2V7A expected_result.chain_summary.residues: 270 -> 271",
+        "v2-structqc-xray-held-2V7A expected_result.residue_identity in this manifest: the four values that collection 2.10 lists, which had reached only ADOPTION_DRAFT_XRAY.json"
+      ],
+      "evidence": "Both engines were run on 64 distinct structures taken from saved StructQC results. Only chain_breaks differed. In the panels one upstream value moves: 1DNC, whose oxidized cysteine CSD63 is bonded on both sides (C to N 1.32 and 1.33 A), goes from 1 to 0. In 2V7A the distances around PTR393 are 1.33 and 1.32 A. The StructQC, functional-site, assembly and ABL panels were executed with both engines: 62 of 62 cases and 4 of 4 controls passed each time.",
+      "rationale": "The count described the sequence map, not the chain. A reader sees a break as missing structure, and there is none at these residues.",
+      "correction_to_collection_2_10": "The 2.10 entry says the 2V7A residue_identity values were restated. They were restated in the draft, which the runner executes, and not in this manifest. Nothing failed, because CI reads the draft. The two files now agree.",
+      "why_now": "The StructQC README recorded this as a known limit that waits for the next collection version.",
+      "reproduction": "Executed on macOS arm64, Python 3.11.15, from the repository's own sources. Cross-machine runs are made by Qualification v2 CI on the commit that carries this entry and were not available when it was written.",
+      "records_unaffected": false,
+      "saved_results": "Files under results/ are dated executions and are not rewritten. 1DNC, 1DO8, 2GQG, 2V7A and 7W7X there carry older break counts.",
+      "what_this_does_not_assert": "No gate reads chain_breaks, so a passing panel does not validate it. This does not qualify structure_qc. Two other StructQC limits that wait for a collection version are not part of this one: the concatenated map for files with several chains, and the false CHAI header warning."
     }
   ],
   "execution_policy": {
@@ -2999,17 +3019,19 @@
               "provenance": "provenance/2V7A.provenance.json"
             },
             "residue_identity": {
-              "identity_fraction": 0.996296,
-              "coverage_fraction": 0.238938,
-              "mapped_residues": 270,
+              "identity_fraction": 0.99631,
+              "coverage_fraction": 0.239823,
+              "mapped_residues": 271,
               "reference_length": 1130,
-              "coordinate_residues": 270,
-              "state": "evaluated"
+              "coordinate_residues": 271,
+              "state": "evaluated",
+              "revision_note": "Restated in collection 2.10. PTR393, declared with parent TYR, is mapped by explicit_modified_parent_v1 (commit baa20fd) and was discarded when the 2026-08-29 expectation was measured. 270/271 = 0.99631 and 271/1130 = 0.239823; the mismatch count is unchanged at one, so the engineered T315I difference this record exists to surface still surfaces."
             },
             "chain_summary": {
-              "chain_breaks": 1,
+              "chain_breaks": 0,
               "missing_backbone_residues": 1,
-              "residues": 270
+              "residues": 271,
+              "revision_note": "Restated in collection 2.12. PTR393 is bonded on both sides, so it is one of the chain's residues and no break. These values are not gated."
             },
             "official_metric_import": {
               "state": "imported",

@@ -1,3 +1,16 @@
+## 2026-12-19 — a modified residue is not a chain break
+
+- `chain_breaks` is counted along the bonded chain. A modified residue that the sequence
+  map leaves out, and a chromophore fused from several residues, no longer count as a
+  break. A free modified residue that is not bonded into the chain changes nothing.
+- A gap beside a residue without its C or N atom is now found, from a CA to CA distance
+  over 4.2 A. Before, it was missed.
+- No other output field changes. The residue map is the same.
+- Qualification v2 moves to collection 2.12. No gate reads `chain_breaks`; every case
+  that passed still passes. Five new tests, three of which fail on the old code; one
+  existing test recorded the old count on purpose and was updated. Software checks do
+  not prove biology.
+
 ## 2026-11-28 — `structqc profile`: say what kind of structure file this is
 
 - New read-only subcommand `structqc profile` (and `structqc.profile.profile_structure`)

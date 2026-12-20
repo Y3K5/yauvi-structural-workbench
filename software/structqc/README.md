@@ -55,8 +55,8 @@ checks do not prove biology.
 - A PAE matrix must be as large as the selected model's amino-acid residue count; any
   other size is refused.
 - Known limit, unchanged: modified residues other than MSE, SEP, TPO, PTR and HYP are
-  still left out without a warning, and the gap they leave can count as a chain break.
-  One adopted record depends on this, so the fix waits for the next collection version.
+  still left out of the residue map without a warning. Since collection 2.12 the place
+  they hold no longer counts as a chain break.
 - Known limit, unchanged: the word CHAIN in a file header (for example a PDB `COMPND … CHAIN:`
   record) is read as the predictor name Chai, so `structqc run` warns "header mentions CHAI"
   when it should not; no number changes, saved records carry the warning, and the fix waits

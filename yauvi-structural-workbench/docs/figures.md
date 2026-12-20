@@ -74,7 +74,8 @@ use the same question, provenance document, and parameter rules as
 input. It is retained and it is not a run id. The residue table in that folder
 matches the pinned synthetic run byte for byte. The evidence JSON there is
 the earlier schema 1.1 export. Qualification history is a separate receipt:
-the v2.11 panel manifest, the retained single-machine
+the v2.11 panel manifest (kept as `PANEL_MANIFEST_2.11.json` beside the
+reconciliation), the retained single-machine
 `EXECUTION_SUMMARY.json`, the 2026-09-20 reconciliation, and
 `CI_OBSERVATION.json`. Those records cannot be regenerated from the public
 CA2 case. The figure cites the actions run id stored in the observation

@@ -371,11 +371,10 @@ def test_every_modified_residue_is_found_with_how_run_reads_it(tmp_path):
     assert value["polymer_chains"][0]["residues"] == 7
     assert value["hetero_groups"]["other_ligands"] == [], "a bonded modified residue is not a ligand"
     assert any("(MLY)" in w and "leaves them out" in w for w in document["warnings"])
-    # The profile reads MLY as part of the chain, so it sees no break. `structqc run` leaves
-    # MLY out today and counts the gap as a break (a known limit that changes only with a new
-    # collection version); this test records the difference rather than hiding it.
+    # `structqc run` still leaves MLY out of the residue map. Since collection 2.12 it no longer
+    # counts the place MLY holds as a break, so both commands agree.
     assert value["chain_breaks"][0]["peptide_breaks"] == 0
-    assert analyze(path)["chain_summaries"][0]["chain_breaks"] == 1
+    assert analyze(path)["chain_summaries"][0]["chain_breaks"] == 0
 
 
 def test_hetero_groups_split_water_ions_and_other_ligands(tmp_path):
