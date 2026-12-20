@@ -5,8 +5,10 @@ from importlib.resources import files
 import json
 from pathlib import Path
 import sys
+from typing import Mapping
 
 from .core import InputError, analyze, read_json, sha256, validate_reference_set, write_outputs
+from .per_residue import per_residue_deviation, write_per_residue_outputs
 
 
 def describe() -> dict:
@@ -14,7 +16,7 @@ def describe() -> dict:
         "module_id": "conformational_state", "component_id": "state-atlas", "package": "state_atlas", "version": "0.2.0",
         "display_name": "Conformational State and MD Ensemble Atlas",
         "one_line": "Which experimentally bounded conformational states do these structures or trajectory frames resemble?",
-        "commands": ["describe", "validate", "fetch", "run"],
+        "commands": ["describe", "validate", "fetch", "run", "per-residue"],
         "inputs": [{"name": "structure_evidence_manifest", "contract": "structure_evidence_manifest", "required": True},
                    {"name": "reference_set", "format": "JSON", "required": True},
                    {"name": "alignment_map", "format": "JSON", "required": False,
@@ -24,7 +26,10 @@ def describe() -> dict:
                     {"name": "FRAME_METRICS.tsv", "contract": "state_frame_table", "format": "tsv"},
                     {"name": "CLUSTERS.tsv", "contract": "state_cluster_table", "format": "tsv"},
                     {"name": "STATE_LAYER.json", "contract": "structure_layer_bundle", "format": "json"},
-                    {"name": "RUN_MANIFEST.json", "contract": "structure_analysis_run_manifest", "format": "json"}],
+                    {"name": "RUN_MANIFEST.json", "contract": "structure_analysis_run_manifest", "format": "json"},
+                    {"name": "PER_RESIDUE_DEVIATION.json", "contract": "per_residue_deviation_summary", "format": "json"},
+                    {"name": "PER_RESIDUE_DEVIATION.tsv", "contract": "per_residue_deviation_table", "format": "tsv"},
+                    {"name": "TOP_DEVIATIONS.tsv", "contract": "per_residue_deviation_table", "format": "tsv"}],
         "runtimes": ["yauvi-python"], "optional_runtimes": ["mdanalysis"], "deterministic_output": True,
         "limitations": ["Labels are structural resemblance, not activity.", "Populations depend on trajectory preparation.",
                         "Unresolved frames remain visible.",
@@ -50,15 +55,59 @@ def _inputs(p):
     p.add_argument("--cluster-cutoff-A", type=float, default=2.0); p.add_argument("--collective-variables")
 
 
+def _reference_sequence(path: str) -> str:
+    text = Path(path).read_text(encoding="utf-8")
+    if Path(path).suffix.lower() == ".json":
+        data = json.loads(text)
+        if isinstance(data, str):
+            return data
+        if isinstance(data, Mapping) and "sequence" in data:
+            return str(data["sequence"])
+        if isinstance(data, list) and data and isinstance(data[0], Mapping) and "sequence" in data[0]:
+            return str(data[0]["sequence"])
+        raise InputError("reference sequence JSON must carry a 'sequence' field")
+    return "".join(line.strip() for line in text.splitlines() if line.strip() and not line.startswith(">"))
+
+
+def _noise_copies(values, default_path):
+    copies = []
+    for value in values or []:
+        if ":" in value:
+            path, chain = value.rsplit(":", 1)
+        else:
+            path, chain = default_path, value
+        copies.append((path, chain))
+    return copies
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="state-atlas"); sub = ap.add_subparsers(dest="command", required=True)
     sub.add_parser("describe"); fetch = sub.add_parser("fetch"); fetch.add_argument("--plan", action="store_true", required=True)
     validate = sub.add_parser("validate"); validate.add_argument("--reference-set", required=True); validate.add_argument("--alignment-map")
     run = sub.add_parser("run"); _inputs(run); run.add_argument("--out", required=True)
+    per_residue = sub.add_parser("per-residue")
+    per_residue.add_argument("--manifest", required=True)
+    per_residue.add_argument("--reference-sequence", required=True)
+    per_residue.add_argument("--structure", required=True); per_residue.add_argument("--chain", required=True)
+    per_residue.add_argument("--against", required=True); per_residue.add_argument("--against-chain", required=True)
+    per_residue.add_argument("--domain-range")
+    per_residue.add_argument("--noise-copy", action="append", default=[],
+                             help="same-chain copy for the noise floor, as CHAIN or PATH:CHAIN; repeatable")
+    per_residue.add_argument("--top", type=int, default=15)
+    per_residue.add_argument("--out", required=True)
     args = ap.parse_args(argv)
     try:
         if args.command == "describe": print(json.dumps(describe(), indent=2, sort_keys=True)); return 0
         if args.command == "fetch": print((files("state_atlas") / "sources.yaml").read_text(), end=""); return 0
+        if args.command == "per-residue":
+            document = per_residue_deviation(
+                read_json(args.manifest), _reference_sequence(args.reference_sequence),
+                query_path=args.structure, query_chain=args.chain,
+                against_path=args.against, against_chain=args.against_chain,
+                domain_range=args.domain_range,
+                noise_copies=_noise_copies(args.noise_copy, args.against), top_n=args.top)
+            write_per_residue_outputs(args.out, document)
+            return 0
         reference_path = Path(args.reference_set); refs = read_json(reference_path)
         alignment_path = Path(args.alignment_map) if getattr(args, "alignment_map", None) else None
         alignment = read_json(alignment_path) if alignment_path else None
