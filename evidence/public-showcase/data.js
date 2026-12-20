@@ -14,7 +14,7 @@ window.YAUVI_PUBLIC_SHOWCASE = {
         {
           "label": "STRUCTURE_EVIDENCE.json",
           "path": "evidence/HUC-01/STRUCTURE_EVIDENCE.json",
-          "sha256": "252b316dffed71d48b4efe6a71ea7f37139146dcc3852c0a57fd4e642b5d0360"
+          "sha256": "2f291e5982f9d407681e0e01dc5460918c3698cb4ebd000a57c6e8d58e5bf4dd"
         },
         {
           "label": "RESIDUE_QUALITY.tsv",
@@ -69,12 +69,12 @@ window.YAUVI_PUBLIC_SHOWCASE = {
         {
           "label": "MEMBRANE_ORIENTATION.json",
           "path": "evidence/HUC-02/MEMBRANE_ORIENTATION.json",
-          "sha256": "a6adcf0d5bbf9664e1edb50693e91891e3a1467254aae7a89f859769a4c85274"
+          "sha256": "3f5b3461a286c0c66ba020444532164dd991d9b49a577032240397f4ca813a92"
         },
         {
           "label": "RESIDUE_ORIENTATION.tsv",
           "path": "evidence/HUC-02/RESIDUE_ORIENTATION.tsv",
-          "sha256": "cde3e060b467c5cabd52a649e24975827a7f51f2c198dfb0a3fc9719e4dba0c2"
+          "sha256": "df4256214fd8c82c15fe032ba40f27efba78c97ce697c782ed92e4827176a256"
         }
       ],
       "human_benefits": [
@@ -122,7 +122,7 @@ window.YAUVI_PUBLIC_SHOWCASE = {
         {
           "label": "STATE_ENSEMBLE.json",
           "path": "evidence/HUC-03/STATE_ENSEMBLE.json",
-          "sha256": "ac9baa6ab5e1628a90ee452e1bd211d5caad82aa2e8c98a25afc2b8a90d7dea3"
+          "sha256": "c04b944774bbd072ba47f0a5fcf3e7e1a4af8f455121910f1af1b474cd8879ec"
         },
         {
           "label": "FRAME_METRICS.tsv",
@@ -178,7 +178,7 @@ window.YAUVI_PUBLIC_SHOWCASE = {
         {
           "label": "SITE_CONTEXT.json",
           "path": "evidence/HUC-04/SITE_CONTEXT.json",
-          "sha256": "1567b1de43e154d67e1c5628430d6a7eedc7ba46ba5cd740b90594242acdbfd1"
+          "sha256": "a5696940d00bb99cd8c4f1ba0a930083b95dcd01b02705f46e4cb6109c5fe222"
         },
         {
           "label": "SITE_RESIDUES.tsv",
@@ -234,7 +234,7 @@ window.YAUVI_PUBLIC_SHOWCASE = {
         {
           "label": "ASSEMBLY_CONTEXT.json",
           "path": "evidence/HUC-05/ASSEMBLY_CONTEXT.json",
-          "sha256": "5e54796a717d4ee49e6ca0f3d86d3c55df823b66085047ee9ac22e5068a4a2de"
+          "sha256": "a254625b01a15ad6670a58773393a2991aafeb394c6ae508d0884caf4307eb69"
         },
         {
           "label": "INTERFACES.tsv",
@@ -430,6 +430,13 @@ window.YAUVI_PUBLIC_SHOWCASE = {
   "publication_roadmap": {
     "current_phase": "local_candidate_review",
     "evidence": {
+      "current_public_ci": {
+        "branch": "main",
+        "date": "2026-12-02",
+        "result": "reviewer gate, Qualification v2, and determinism jobs all passed",
+        "run_commit": "e2fb4db23752b3d6d37b95e7ec46edbe871a52a5",
+        "scope": "macOS and Ubuntu on Python 3.10-3.13 plus Ubuntu arm64; cross-OS/cross-Python byte-for-byte determinism check"
+      },
       "historical_public_ci": {
         "commit": "7981148e70c5eaa6424e3608f09cd65bcfb35834",
         "completed_at_utc": "2026-09-18T01:59:56Z",
@@ -445,8 +452,9 @@ window.YAUVI_PUBLIC_SHOWCASE = {
       },
       "manuscript_review": {
         "build_record": "evidence/preparation-2026-09-20/PAPER_BUILD.json",
-        "current_revision_compile": "Inara exited 0; all six pages visually inspected",
-        "remaining": "Draft placeholders remain; author review of scientific claims, citations, disclosures, metadata, and final wording is pending; rebuild after revisions",
+        "current_revision": "2026-12-06: 1,710 words; fourteen tools; current evidence; verified citations; RgpB research-use case",
+        "current_revision_compile": "not recompiled with Inara since the 2026-12-06 revision",
+        "remaining": "Recompile with Inara; author review of scientific claims, citations, disclosures, metadata, and final wording.",
         "review_pdf": "build/joss-preparation-2026-09-20/paper-review-2026-09-20.pdf",
         "state": "author_scientific_and_editorial_review_pending"
       },
@@ -470,8 +478,30 @@ window.YAUVI_PUBLIC_SHOWCASE = {
         "independent_human_use_recorded": false,
         "protocol": "../examples/structural-portfolio/PUBLIC_RESEARCH_PROTOCOL.md",
         "report": "../examples/structural-portfolio/PUBLIC_RESEARCH_REPORT.md",
-        "selected_internal_target": "public-data structural-portfolio case study",
-        "state": "author_qualifying_use_assessment_pending"
+        "rgpb_case": {
+          "note": "Whole-chain Ca RMSD and site burial were produced by the tools; per-residue cross-structure deviation is not a current tool output.",
+          "public_inputs": [
+            "RCSB 1CVR",
+            "RCSB 4IEF",
+            "AlphaFold AF-B2RKU0-F1 (UniProt B2RKU0)"
+          ],
+          "run_date": "2026-12-06",
+          "tools_not_applicable": {
+            "dockprep": "no docking runtime installed; inhibitor already resolved in crystal",
+            "pose-evidence": "no docking poses to import"
+          },
+          "tools_run": [
+            "structqc",
+            "structprep",
+            "state-atlas",
+            "bio-orient"
+          ],
+          "worked_outputs_location": "out-rgpb-case/ (gitignored, not part of the repository)"
+        },
+        "selected_internal_target": "RgpB (Porphyromonas gingivalis Arg-gingipain) worked case",
+        "state": "author_qualifying_use_assessment_pending",
+        "superseded_target": "carbonic anhydrase II example (retained as a validation case, not research use)",
+        "validation_case_ca2": "../examples/structural-portfolio/ (carbonic anhydrase II; validation only)"
       }
     },
     "gates": [
@@ -482,7 +512,7 @@ window.YAUVI_PUBLIC_SHOWCASE = {
         "state": "partial"
       },
       {
-        "evidence": "OFFLINE_TESTS.json records 684 passed, 15 skipped, 5 deselected, 0 failures, and 0 errors. The separate five-case safety suite, installed-wheel reproduction, and browser flow are recorded independently.",
+        "evidence": "A 2026-12-06 local offline run recorded 1,492 passed, 19 skipped, 5 deselected, 0 failures, and 0 errors across 28 suites (tools/run_structural_workbench_tests.py). OFFLINE_TESTS.json captured the earlier 684-passed 2026-09-20 figure.",
         "gate_id": "offline_software_baseline",
         "label": "Recorded local software verification",
         "state": "passed"
@@ -494,7 +524,7 @@ window.YAUVI_PUBLIC_SHOWCASE = {
         "state": "blocked"
       },
       {
-        "evidence": "The public-data structural-portfolio case is complete and reproducible from an installed wheel. The author's assessment of whether it documents qualifying developer research use is pending; independent human use is not required by JOSS and none is recorded.",
+        "evidence": "The RgpB worked case (StructQC, structprep, StateAtlas, bio-orient on RCSB 1CVR/4IEF and the AlphaFold B2RKU0 model) supersedes the CA II example as the research-use case; CA II is retained as a validation case. The author's assessment of whether the RgpB case documents qualifying developer research use is pending; independent human use is not required by JOSS and none is recorded.",
         "gate_id": "independent_use",
         "label": "Documented research use and external uptake",
         "state": "partial"
@@ -537,8 +567,8 @@ window.YAUVI_PUBLIC_SHOWCASE = {
       {
         "deliverables": [
           "Reconcile current paper and preparation documents with Qualification v2 collection 2.11 and retained CI evidence",
-          "Author review and assessment of the completed public-data structural-portfolio case study",
-          "Draft paper compiled successfully with Inara and visually reviewed across all six pages; author/editorial review remains",
+          "Author review and assessment of the RgpB (Porphyromonas gingivalis Arg-gingipain) worked research-use case, which supersedes the carbonic anhydrase II example (CA II retained as a validation case)",
+          "Paper revised 2026-12-06 to cover all fourteen command-line tools, current test/CI evidence, verified citations, and the RgpB case; recompile with Inara and complete author/editorial review",
           "Record author review of scientific claims, citations, disclosures, and final metadata",
           "Fresh isolated wheel installation and repeat public-case run are recorded; repeat if the later release artifact differs"
         ],
@@ -999,6 +1029,31 @@ window.YAUVI_PUBLIC_SHOWCASE = {
           "source_ids": [
             "wwpdb_validation"
           ]
+        },
+        {
+          "absence_effect": "chirality_unevaluated",
+          "extensions": [
+            ".json"
+          ],
+          "label": "CCD reference manifest",
+          "required": false,
+          "role": "chemical_reference",
+          "source_ids": [
+            "pdb_ccd"
+          ]
+        },
+        {
+          "absence_effect": "chirality_unevaluated",
+          "extensions": [
+            ".cif",
+            ".mmcif"
+          ],
+          "label": "Locked CCD component files",
+          "required": false,
+          "role": "chemical_component",
+          "source_ids": [
+            "pdb_ccd"
+          ]
         }
       ],
       "measures": "Coordinate identity, models, chains, numbering, missing backbone atoms, provenance, confidence encoding, reference-sequence mapping, PAE, and imported validation evidence.",
@@ -1101,6 +1156,31 @@ window.YAUVI_PUBLIC_SHOWCASE = {
           "role": "validation_report",
           "source_ids": [
             "wwpdb_validation"
+          ]
+        },
+        {
+          "absence_effect": "chirality_unevaluated",
+          "extensions": [
+            ".json"
+          ],
+          "label": "CCD reference manifest",
+          "required": false,
+          "role": "chemical_reference",
+          "source_ids": [
+            "pdb_ccd"
+          ]
+        },
+        {
+          "absence_effect": "chirality_unevaluated",
+          "extensions": [
+            ".cif",
+            ".mmcif"
+          ],
+          "label": "Locked CCD component files",
+          "required": false,
+          "role": "chemical_component",
+          "source_ids": [
+            "pdb_ccd"
           ]
         }
       ],
@@ -1257,6 +1337,31 @@ window.YAUVI_PUBLIC_SHOWCASE = {
           "source_ids": [
             "wwpdb_validation"
           ]
+        },
+        {
+          "absence_effect": "chirality_unevaluated",
+          "extensions": [
+            ".json"
+          ],
+          "label": "CCD reference manifest",
+          "required": false,
+          "role": "chemical_reference",
+          "source_ids": [
+            "pdb_ccd"
+          ]
+        },
+        {
+          "absence_effect": "chirality_unevaluated",
+          "extensions": [
+            ".cif",
+            ".mmcif"
+          ],
+          "label": "Locked CCD component files",
+          "required": false,
+          "role": "chemical_component",
+          "source_ids": [
+            "pdb_ccd"
+          ]
         }
       ],
       "measures": "Sequence-mapped alignment, RMSD, RMSF, frame-to-reference distance, deterministic clusters, and interpretable-frame populations.",
@@ -1410,6 +1515,31 @@ window.YAUVI_PUBLIC_SHOWCASE = {
           "source_ids": [
             "wwpdb_validation"
           ]
+        },
+        {
+          "absence_effect": "chirality_unevaluated",
+          "extensions": [
+            ".json"
+          ],
+          "label": "CCD reference manifest",
+          "required": false,
+          "role": "chemical_reference",
+          "source_ids": [
+            "pdb_ccd"
+          ]
+        },
+        {
+          "absence_effect": "chirality_unevaluated",
+          "extensions": [
+            ".cif",
+            ".mmcif"
+          ],
+          "label": "Locked CCD component files",
+          "required": false,
+          "role": "chemical_component",
+          "source_ids": [
+            "pdb_ccd"
+          ]
         }
       ],
       "measures": "Exact residue mapping, role-specific site completeness, ligand/cofactor observations, geometry, and method-specific pocket evidence.",
@@ -1511,6 +1641,31 @@ window.YAUVI_PUBLIC_SHOWCASE = {
           "role": "validation_report",
           "source_ids": [
             "wwpdb_validation"
+          ]
+        },
+        {
+          "absence_effect": "chirality_unevaluated",
+          "extensions": [
+            ".json"
+          ],
+          "label": "CCD reference manifest",
+          "required": false,
+          "role": "chemical_reference",
+          "source_ids": [
+            "pdb_ccd"
+          ]
+        },
+        {
+          "absence_effect": "chirality_unevaluated",
+          "extensions": [
+            ".cif",
+            ".mmcif"
+          ],
+          "label": "Locked CCD component files",
+          "required": false,
+          "role": "chemical_component",
+          "source_ids": [
+            "pdb_ccd"
           ]
         }
       ],
@@ -1627,6 +1782,31 @@ window.YAUVI_PUBLIC_SHOWCASE = {
           "source_ids": [
             "wwpdb_validation"
           ]
+        },
+        {
+          "absence_effect": "chirality_unevaluated",
+          "extensions": [
+            ".json"
+          ],
+          "label": "CCD reference manifest",
+          "required": false,
+          "role": "chemical_reference",
+          "source_ids": [
+            "pdb_ccd"
+          ]
+        },
+        {
+          "absence_effect": "chirality_unevaluated",
+          "extensions": [
+            ".cif",
+            ".mmcif"
+          ],
+          "label": "Locked CCD component files",
+          "required": false,
+          "role": "chemical_component",
+          "source_ids": [
+            "pdb_ccd"
+          ]
         }
       ],
       "measures": "Foldseek structural hits, DIAMOND sequence hits, declared mechanism-group context, divergence, and closed-vocabulary relationship evidence.",
@@ -1635,8 +1815,8 @@ window.YAUVI_PUBLIC_SHOWCASE = {
       "public_question": "How does this protein relate to other proteins?",
       "question": "How do structural similarity and sequence homology compare without collapsing them into one claim?",
       "required_runtimes": {
-        "diamond": "missing",
-        "foldseek": "missing"
+        "diamond": "diamond version 2.1.11",
+        "foldseek": "10.941cd33"
       },
       "scientific_scopes": [
         {
@@ -1658,7 +1838,7 @@ window.YAUVI_PUBLIC_SHOWCASE = {
       ],
       "showcase_note": "Canonical pipeline and release audit passed through deterministic test doubles. Foldseek and DIAMOND computed no alignments; external binary benchmarks remain pending.",
       "showcase_state": "passed_stubbed_pipeline_case",
-      "software_state": "blocked_missing_runtime",
+      "software_state": "prototype",
       "title": "SF-CSA comparison"
     }
   ]

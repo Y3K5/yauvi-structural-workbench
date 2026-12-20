@@ -10,29 +10,17 @@ current draft and records do not authorize a public release or submission.
   build-versus-contribute justification, Software design, Validation and
   research use, Research impact statement, Limitations, AI usage disclosure,
   Conflicts of interest and funding, Acknowledgements, and References.
-- The current body is 1,631 whitespace-delimited words after excluding YAML
-  front matter, the `# References` section, and image-caption lines; section
-  headings are included. This is within the 750–1,750-word range; the count does
-  not replace review of the final compiled manuscript.
+- The current body is 1,710 whitespace-delimited words after excluding YAML front matter, the `# References` section, and image-caption lines; section headings are included. This is within the 750–1,750-word range. The 2026-12-06 revision describes all fourteen command-line entry points and the RgpB research-use case; the count does not replace review of the final compiled manuscript.
 - Qualification v2 collection 2.11 adopts 94 of 110 records across six panels:
   ABL 14, StructQC 16, functional-site context 16, assembly 16, SF-CSA 16, and
   beta-barrel membrane orientation 16. The alpha-helical membrane stratum is
   unadopted and non-blocking.
-- Public workflow run [35295451246](https://github.com/Y3K5/yauvi-structural-workbench/actions/runs/35295451246)
-  completed on 18 September 2026 for commit
-  `7981148e70c5eaa6424e3608f09cd65bcfb35834`. Its seven CI runners passed all
-  five release-blocking panels and covered macOS and Ubuntu on Python 3.10,
-  3.11, and 3.12, plus Ubuntu arm64 on Python 3.12. See the retained, sanitized
-  [sanitized CI observation](../evidence/preparation-2026-09-20/CI_OBSERVATION.json).
-  This is evidence for that public commit, not the changed local
-  candidate.
+- The public CI workflows were green on `main` on 2 December 2026 for commit `e2fb4db23752b3d6d37b95e7ec46edbe871a52a5`. The reviewer gate installed from source and ran on macOS and Ubuntu for Python 3.10, 3.11, 3.12, and 3.13, plus Ubuntu arm64, and the Qualification v2 and determinism jobs passed, including a cross-OS and cross-Python byte-for-byte determinism check. The earlier run [35295451246](https://github.com/Y3K5/yauvi-structural-workbench/actions/runs/35295451246) (18 September 2026, commit `7981148e70c5eaa6424e3608f09cd65bcfb35834`) is retained as [sanitized CI observation](../evidence/preparation-2026-09-20/CI_OBSERVATION.json). CI evidence is for those public commits, not for any later uncommitted change.
 - The retained aggregate `EXECUTION_SUMMARY.json` reports 67/110 across five
   executed panels and predates the later SF-CSA result. It is a historical
   execution total, not the adopted-record count or a replacement for the later
   CI observation.
-- The current local offline suite reports 684 passed, 15 skipped, 5 deselected,
-  and zero failures or errors on macOS arm64 / Python 3.12.0. Its machine-readable
-  record is [`OFFLINE_TESTS.json`](../evidence/preparation-2026-09-20/OFFLINE_TESTS.json).
+- A local offline run on 2026-12-06 reported 1,492 passed, 19 skipped, 5 deselected, and zero failures or errors across 28 suites on macOS arm64 / Python 3.12.0, via `tools/run_structural_workbench_tests.py`. The earlier machine-readable record [`OFFLINE_TESTS.json`](../evidence/preparation-2026-09-20/OFFLINE_TESTS.json) captured 684 passed from the 2026-09-20 preparation and predates later test growth.
   A separate case-safety/input-validation suite reports 5 passed in
   [`PUBLIC_CASE_SAFETY_TESTS.json`](../evidence/preparation-2026-09-20/PUBLIC_CASE_SAFETY_TESTS.json);
   keep this count separate from the full offline suite.
@@ -44,24 +32,11 @@ current draft and records do not authorize a public release or submission.
   and the [research-use handoff](docs/JOSS_RESEARCH_HANDOFF.md). These checks
   establish software behavior and reproducibility, not scientific qualification
   or whether the author considers the case qualifying research use.
-- The manuscript describes the public workflow results as historical and makes
-  no claim that they qualify the changed local candidate. The current 1,631-word
-  draft compiled successfully with Inara (exit 0), and all six pages were
-  visually inspected. The review rendering is
-  [paper-review-2026-09-20.pdf](../build/joss-preparation-2026-09-20/paper-review-2026-09-20.pdf);
-  its build record is
-  [PAPER_BUILD.json](../evidence/preparation-2026-09-20/PAPER_BUILD.json).
-  Draft placeholders remain. The author still needs to review scientific
-  claims, citations, disclosures, metadata, and final wording; rebuild the PDF
-  after any resulting changes.
+- The manuscript describes the public workflow results as historical and makes no claim that they qualify any later uncommitted change. The 2026-12-06 revision is 1,710 words, covers all fourteen command-line tools, states the current test and CI evidence, adds verified citations (RCSB PDB, AlphaFold DB, UniProt, ChEBI, the PDB Chemical Component Dictionary, Kabsch, PDBx/mmCIF, and the docking and simulation engines) and replaces the wwPDB web citation with Gore et al. 2017. It has not yet been recompiled with Inara since this revision; the earlier build record is [PAPER_BUILD.json](../evidence/preparation-2026-09-20/PAPER_BUILD.json). The author should review scientific claims, citations, disclosures, and metadata, then rebuild and inspect the PDF.
 
 ## Local preparation and author handoff
 
-- Review the completed public-data structural-portfolio case study in the
-  [research-use handoff](docs/JOSS_RESEARCH_HANDOFF.md) and decide whether it
-  documents qualifying developer research use. The report, locked protocol,
-  sources, outputs, and limitations are recorded under `../examples/structural-portfolio/`.
-  This is not independent-human use or biological validation.
+- The documented research-use case is now the Arg-gingipain RgpB from *Porphyromonas gingivalis* (the author's research target), superseding the earlier carbonic anhydrase II example. The CA II worked example under `../examples/structural-portfolio/` is retained as a validation case, not the research-use case. The RgpB case was run on 2026-12-06 on public inputs (RCSB 1CVR and 4IEF and the AlphaFold model of UniProt B2RKU0) through StructQC, structprep, StateAtlas and bio-orient; its worked outputs are recorded locally under `../out-rgpb-case/` (gitignored, not part of the repository). dockprep and pose-evidence did not apply: no docking runtime is installed and the inhibitor is already resolved in the crystal. The author must still decide whether the RgpB case documents qualifying developer research use; it is not independent-human use or biological validation. See the [research-use handoff](docs/JOSS_RESEARCH_HANDOFF.md).
 - The current wheel's clean installation and repeated public-case reproduction
   are recorded above. If the artifact selected for any later release differs,
   repeat the installation and case checks against that exact artifact, recording

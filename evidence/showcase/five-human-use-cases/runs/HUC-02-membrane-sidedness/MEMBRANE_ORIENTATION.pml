@@ -18,6 +18,6 @@ select epitope_surface, mol and resi 30+31+32+33+34+35+36+37+38+39+40+41+42+43+4
 show sticks, epitope_surface
 pseudoatom mem_ec, pos=[0,0,16.0]
 pseudoatom mem_peri, pos=[0,0,-16.0]
-# membrane core spans z = [-16.0, 16.0]; extracellular is +z
+# membrane core spans z = [-16.0, 16.0]; biological sidedness requires mapped evidence
 orient mol
 zoom mol, 5
