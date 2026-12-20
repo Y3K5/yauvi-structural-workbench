@@ -117,3 +117,65 @@ Limits of the per-position floor, stated plainly:
   symmetry restraints) give a floor near zero, and the floor is then a lower bound
   of the true uncertainty.
 - With only two copies each per-position floor rests on a single pair.
+
+### Cross-crystal reference floor
+
+Same-crystal copies share buffer, lattice and dataset, so they understate how much
+two independent crystals of the same state differ. `--reference-pair PATH[:CHAIN]
+PATH[:CHAIN]` supplies two independent structures of the same state (different
+entries and crystal forms; a bare `PATH` uses `--against-chain`). It is repeatable;
+several pairs are pooled, and the members of different pairs are never compared with
+each other. The floor is computed with the same residue correspondence, fit ranges
+and superposition as the main comparison, and works in both floor modes. Two
+identical files, or two files with identical content, are rejected: copies inside
+one structure are `--noise-copy` same-crystal copies, not an independent reference.
+
+The two members of a pair should be unliganded or minimally liganded, in different
+space groups or cell settings, and of similar resolution to the structures being
+compared. Merge cleaved chains into one chain before use, as for the query.
+
+When both `--noise-copy` and `--reference-pair` are given, every floor quantity
+(the global p99, the RMSD lower bound, and the per-position value) takes the larger
+of the two. This never makes the combination less strict than either floor alone;
+pooling the deviations instead would dilute the independent-crystal values with the
+small same-crystal ones. Ties go to the cross-crystal floor.
+
+Each row records which floor set its threshold (`noise_floor_source`:
+`same_crystal` or `cross_crystal`) and both raw per-position values
+(`noise_floor_same_crystal_A`, `noise_floor_cross_crystal_A`). The cross-crystal
+summary is `reference_floor` in the JSON, with the checksum of every reference
+structure in `reference_floor.inputs`, in `input_sha256`
+(`reference_pair_N_1`, `reference_pair_N_2`), and in `RUN_MANIFEST.json`.
+`floor_policy` records the floor types in use and how they were combined.
+
+### Terminus and chain-break filter
+
+A residue within `--terminus-window N` observed residues of a free end (default
+`N = 2`; `0` disables) gets `interpretable = false` and a reason in
+`interpretability_reason`. Free ends are the chain termini and both sides of every
+gap: residues missing from the model, a cleavage break, or consecutive residues
+whose Cα atoms are more than 4.5 Å apart (a peptide bond is about 3.8 Å, or 2.9 Å
+for cis). The window is applied in the query and in the comparison structure, and
+the deviation itself is kept. A free end has no neighbour on one side, so its Cα is
+poorly restrained and its position reflects the end more than a conformational
+change. The default of 2 marks the terminal residue and its neighbour; it is a
+conservative choice, not a fitted one.
+
+`interpretability_reason` lists every failed condition, separated by semicolons:
+`substituted`, `below_noise_floor`, `near_terminus_query`, `near_terminus_against`,
+`near_chain_break_query`, `near_chain_break_against`. It is empty when
+`interpretable` is true. With no noise floor, `interpretable` stays `null` except
+for end residues, which are `false`. The segments found are in
+`terminus_filter.query_segments` and `terminus_filter.against_segments`.
+
+Limits, stated plainly:
+
+- A cleavage or activation site produces free ends, and motion there is real but
+  cannot be told apart from end effects, so those residues are reported as flagged
+  against the floor and not interpretable. Read `above_noise_floor` and
+  `interpretable` together at such sites.
+- A cross-crystal floor is only as good as the two structures chosen; a pair that
+  happens to agree closely gives a low floor, and a pair at lower resolution gives a
+  higher one. In a chymotrypsinogen-versus-chymotrypsin test the cross-crystal
+  floor RMSD was 0.41 Å against 0.33 Å for same-crystal copies, so the correction
+  was real but modest, and many positions near the floor were still flagged.

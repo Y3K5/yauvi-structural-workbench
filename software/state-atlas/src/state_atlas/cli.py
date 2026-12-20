@@ -80,6 +80,21 @@ def _noise_copies(values, default_path):
     return copies
 
 
+def _reference_pairs(values, default_chain):
+    """Each --reference-pair gives two PATH[:CHAIN] members; a bare PATH uses --against-chain."""
+    pairs = []
+    for first, second in values or []:
+        pair = []
+        for value in (first, second):
+            if ":" in value:
+                path, chain = value.rsplit(":", 1)
+            else:
+                path, chain = value, default_chain
+            pair.append((path, chain))
+        pairs.append(tuple(pair))
+    return pairs
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="state-atlas"); sub = ap.add_subparsers(dest="command", required=True)
     sub.add_parser("describe"); fetch = sub.add_parser("fetch"); fetch.add_argument("--plan", action="store_true", required=True)
@@ -94,6 +109,12 @@ def main(argv=None) -> int:
                              help="superposition ranges as START-END or START-END,START-END,...; also restricts the pooled noise-floor statistics")
     per_residue.add_argument("--noise-copy", action="append", default=[],
                              help="same-chain copy for the noise floor, as CHAIN or PATH:CHAIN; repeatable")
+    per_residue.add_argument("--reference-pair", action="append", nargs=2, default=[],
+                             metavar=("PATH[:CHAIN]", "PATH[:CHAIN]"),
+                             help="two INDEPENDENT structures of the same state (different entries / crystal forms) "
+                                  "giving a cross-crystal noise floor; repeatable, pairs are pooled; a bare PATH uses --against-chain")
+    per_residue.add_argument("--terminus-window", type=int, default=2,
+                             help="residues at each chain terminus or chain break marked not interpretable (default 2; 0 disables)")
     per_residue.add_argument("--floor-mode", choices=["global", "per-position"], default="global",
                              help="apply the noise floor as one global p99 (default) or per position")
     per_residue.add_argument("--top", type=int, default=15)
@@ -109,7 +130,9 @@ def main(argv=None) -> int:
                 against_path=args.against, against_chain=args.against_chain,
                 domain_range=args.domain_range,
                 noise_copies=_noise_copies(args.noise_copy, args.against), top_n=args.top,
-                floor_mode=args.floor_mode)
+                floor_mode=args.floor_mode,
+                reference_pairs=_reference_pairs(args.reference_pair, args.against_chain),
+                terminus_window=args.terminus_window)
             write_per_residue_outputs(args.out, document)
             return 0
         reference_path = Path(args.reference_set); refs = read_json(reference_path)
