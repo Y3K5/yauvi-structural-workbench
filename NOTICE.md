@@ -32,3 +32,8 @@ checksummed bytes themselves.
 The CC BY entries carry an attribution obligation on this project, not only on
 its users: where the benchmark collections and showcases present data derived
 from these resources, the provider is named in the record that presents it.
+
+## Bundled third-party components
+
+For the bundled 3Dmol.js browser component and the full runtime and optional
+dependency license inventory, see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).

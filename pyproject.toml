@@ -20,6 +20,7 @@ classifiers = [
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
   "Topic :: Scientific/Engineering :: Bio-Informatics",
+  "License :: OSI Approved :: Apache Software License",
 ]
 dependencies = [
   "biopython>=1.81",
@@ -32,7 +33,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-md = ["MDAnalysis>=2.6"]
+md = ["MDAnalysis>=2.8"]
 source-fetch = ["requests>=2.28"]
 dev = ["pytest>=7", "hypothesis>=6.100", "build>=1.2"]
 small-molecule = ["meeko>=0.6"]
