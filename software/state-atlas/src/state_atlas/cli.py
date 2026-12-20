@@ -90,9 +90,12 @@ def main(argv=None) -> int:
     per_residue.add_argument("--reference-sequence", required=True)
     per_residue.add_argument("--structure", required=True); per_residue.add_argument("--chain", required=True)
     per_residue.add_argument("--against", required=True); per_residue.add_argument("--against-chain", required=True)
-    per_residue.add_argument("--domain-range")
+    per_residue.add_argument("--domain-range",
+                             help="superposition ranges as START-END or START-END,START-END,...; also restricts the pooled noise-floor statistics")
     per_residue.add_argument("--noise-copy", action="append", default=[],
                              help="same-chain copy for the noise floor, as CHAIN or PATH:CHAIN; repeatable")
+    per_residue.add_argument("--floor-mode", choices=["global", "per-position"], default="global",
+                             help="apply the noise floor as one global p99 (default) or per position")
     per_residue.add_argument("--top", type=int, default=15)
     per_residue.add_argument("--out", required=True)
     args = ap.parse_args(argv)
@@ -105,7 +108,8 @@ def main(argv=None) -> int:
                 query_path=args.structure, query_chain=args.chain,
                 against_path=args.against, against_chain=args.against_chain,
                 domain_range=args.domain_range,
-                noise_copies=_noise_copies(args.noise_copy, args.against), top_n=args.top)
+                noise_copies=_noise_copies(args.noise_copy, args.against), top_n=args.top,
+                floor_mode=args.floor_mode)
             write_per_residue_outputs(args.out, document)
             return 0
         reference_path = Path(args.reference_set); refs = read_json(reference_path)

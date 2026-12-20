@@ -19,6 +19,8 @@ from .core import InputError, SCHEMA_VERSION, _json, _json_sha256, read_json, sh
 PER_RESIDUE_SCHEMA_VERSION = "1.0"
 DEFAULT_TOP_N = 15
 NOISE_THRESHOLD_PERCENTILE = 99
+FLOOR_MODES = ("global", "per-position")
+DEFAULT_FLOOR_MODE = "global"
 
 
 def _one_letter(resname: str) -> str:
@@ -121,42 +123,68 @@ def _kabsch(moving: np.ndarray, fixed: np.ndarray):
     return transform, rmsd
 
 
-def _parse_domain_range(domain_range: str | tuple[int, int] | None) -> tuple[int, int] | None:
+def _parse_domain_ranges(domain_range) -> list[tuple[int, int]] | None:
+    """Parse START-END[,START-END...] (or a tuple / list of tuples) into sorted,
+    non-overlapping reference-position ranges. A single range stays valid."""
     if domain_range is None:
         return None
-    if isinstance(domain_range, (tuple, list)):
-        start, end = int(domain_range[0]), int(domain_range[1])
+    if isinstance(domain_range, str):
+        segments = []
+        for text in (part.strip() for part in domain_range.split(",")):
+            if not text:
+                raise InputError(f"domain range has an empty segment: {domain_range!r}")
+            try:
+                start_text, end_text = text.split("-")
+                segments.append((int(start_text), int(end_text)))
+            except ValueError as exc:
+                raise InputError(f"domain range must be START-END, got {text!r}") from exc
     else:
+        items = list(domain_range)
+        if not items:
+            raise InputError("domain range is empty")
+        if all(isinstance(item, (int, np.integer)) for item in items) and len(items) == 2:
+            items = [items]  # a single (start, end) pair
         try:
-            start_text, end_text = str(domain_range).split("-")
-            start, end = int(start_text), int(end_text)
-        except ValueError as exc:
-            raise InputError(f"domain range must be START-END, got {domain_range!r}") from exc
-    if end < start:
-        raise InputError(f"domain range end {end} precedes start {start}")
-    return start, end
+            segments = [(int(start), int(end)) for start, end in items]
+        except (TypeError, ValueError) as exc:
+            raise InputError(f"domain range must be START-END pairs, got {domain_range!r}") from exc
+    for start, end in segments:
+        if end < start:
+            raise InputError(f"domain range end {end} precedes start {start}")
+    segments.sort()
+    for (first_start, first_end), (second_start, second_end) in zip(segments, segments[1:]):
+        if second_start <= first_end:
+            raise InputError(
+                f"domain ranges overlap: {first_start}-{first_end} and {second_start}-{second_end}")
+    return segments
+
+
+def _in_ranges(position: int, ranges: list[tuple[int, int]] | None) -> bool:
+    return ranges is None or any(start <= position <= end for start, end in ranges)
+
+
+def _format_ranges(ranges: list[tuple[int, int]]) -> str:
+    return ",".join(f"{start}-{end}" for start, end in ranges)
 
 
 def _superposition_positions(
     query_map: Mapping[int, int], against_map: Mapping[int, int],
-    query: dict[str, Any], against: dict[str, Any], domain: tuple[int, int] | None,
+    query: dict[str, Any], against: dict[str, Any], domain: list[tuple[int, int]] | None,
 ) -> list[int]:
     shared = sorted(set(query_map) & set(against_map))
-    if domain is not None:
-        shared = [p for p in shared if domain[0] <= p <= domain[1]]
-    return shared
+    return [p for p in shared if _in_ranges(p, domain)]
 
 
 def _deviation_profile(
     query: dict[str, Any], against: dict[str, Any], reference_sequence: str,
-    domain: tuple[int, int] | None,
+    domain: list[tuple[int, int]] | None,
 ) -> dict[str, Any]:
     query_map = _map_to_reference(query, reference_sequence)
     against_map = _map_to_reference(against, reference_sequence)
     fit_positions = _superposition_positions(query_map, against_map, query, against, domain)
     if len(fit_positions) < 3:
         raise InputError("fewer than three shared residues available for superposition"
-                         + (f" within domain {domain[0]}-{domain[1]}" if domain else ""))
+                         + (f" within domain {_format_ranges(domain)}" if domain else ""))
     moving = np.asarray([query["residues"][query_map[p]]["ca"] for p in fit_positions])
     fixed = np.asarray([against["residues"][against_map[p]]["ca"] for p in fit_positions])
     transform, fit_rmsd = _kabsch(moving, fixed)
@@ -187,26 +215,35 @@ def _deviation_profile(
 
 
 def _noise_floor(
-    copies: Sequence[dict[str, Any]], reference_sequence: str, domain: tuple[int, int] | None,
-) -> dict[str, Any]:
+    copies: Sequence[dict[str, Any]], reference_sequence: str, domain: list[tuple[int, int]] | None,
+) -> tuple[dict[str, Any], dict[int, float]]:
     """Pairwise per-residue CA deviation across same-chain copies: the floor below
-    which a cross-structure deviation is not interpretable."""
+    which a cross-structure deviation is not interpretable.
+
+    Returns the serialisable summary and, separately, the per-position maximum over
+    every position a copy pair shares. The pooled statistics (RMSD, median, p95, p99,
+    max) and `per_position_max_A` use only the superposition ranges, exactly as a
+    single-range run always has; the all-position map exists so per-position
+    thresholds can still be applied to residues left out of the fit (for example
+    flexible loops excluded from a multi-range fit)."""
     if len(copies) < 2:
         raise InputError("noise floor needs at least two copies of the same chain")
     pooled: list[float] = []
     per_position_max: dict[int, float] = {}
+    per_position_all: dict[int, float] = {}
     pairs: list[dict[str, Any]] = []
     for i in range(len(copies)):
         for j in range(i + 1, len(copies)):
             profile = _deviation_profile(copies[i], copies[j], reference_sequence, domain)
             values = []
             for row in profile["rows"]:
-                if domain is not None and not (domain[0] <= row["uniprot_position"] <= domain[1]):
-                    continue
+                position = row["uniprot_position"]
                 deviation = row["ca_deviation_A"]
+                per_position_all[position] = max(per_position_all.get(position, 0.0), deviation)
+                if not _in_ranges(position, domain):
+                    continue
                 values.append(deviation)
                 pooled.append(deviation)
-                position = row["uniprot_position"]
                 per_position_max[position] = max(per_position_max.get(position, 0.0), deviation)
             array = np.asarray(values)
             pairs.append({
@@ -218,7 +255,7 @@ def _noise_floor(
             })
     pooled_array = np.asarray(pooled)
     argmax_index = int(pooled_array.argmax())
-    return {
+    summary = {
         "source_pairs": [pair["copies"] for pair in pairs],
         "pairs": pairs,
         "domain_restricted": domain is not None,
@@ -232,44 +269,84 @@ def _noise_floor(
         "threshold_basis": f"p{NOISE_THRESHOLD_PERCENTILE}",
         "per_position_max_A": {str(k): round(v, 6) for k, v in sorted(per_position_max.items())},
     }
+    return summary, per_position_all
 
 
 def per_residue_deviation(
     manifest: Mapping[str, Any], reference_sequence: str, *,
     query_path: str | Path, query_chain: str,
     against_path: str | Path, against_chain: str,
-    domain_range: str | tuple[int, int] | None = None,
+    domain_range: str | tuple[int, int] | Sequence[tuple[int, int]] | None = None,
     noise_copies: Sequence[tuple[str | Path, str]] = (),
     top_n: int = DEFAULT_TOP_N,
+    floor_mode: str = DEFAULT_FLOOR_MODE,
 ) -> dict[str, Any]:
     """Per-residue cross-structure CA deviation with substitution flagging, an
-    optional domain-restricted superposition, and a multi-copy noise floor."""
+    optional (multi-range) domain-restricted superposition, and a multi-copy noise
+    floor applied either as one global threshold or per position."""
+    if floor_mode not in FLOOR_MODES:
+        raise InputError(f"floor mode must be one of {', '.join(FLOOR_MODES)}, got {floor_mode!r}")
+    if floor_mode == "per-position" and not noise_copies:
+        raise InputError("per-position floor mode requires at least two noise copies")
     query_path = Path(query_path)
     against_path = Path(against_path)
     if sha256(query_path) != str(manifest.get("coordinate", {}).get("sha256", "")):
         raise InputError("StructQC manifest checksum does not match query structure")
     cleaned_reference = "".join(c for c in reference_sequence if c.isalpha()).upper()
-    domain = _parse_domain_range(domain_range)
+    domain = _parse_domain_ranges(domain_range)
     query = _load_chain(query_path, query_chain)
     against = _load_chain(against_path, against_chain)
     profile = _deviation_profile(query, against, cleaned_reference, domain)
 
     noise = None
-    threshold = None
+    per_position_all: dict[int, float] = {}
+    global_p99 = None
     if noise_copies:
         copies = [_load_chain(Path(path), chain) for path, chain in noise_copies]
-        noise = _noise_floor(copies, cleaned_reference, domain)
-        threshold = noise["p99_A"]
+        noise, per_position_all = _noise_floor(copies, cleaned_reference, domain)
+        global_p99 = noise["p99_A"]
 
+    # Per-position floor rule (opt-in, --floor-mode per-position):
+    #     threshold(p) = max(copy-to-copy deviation at p, floor RMSD)
+    # The copy-to-copy deviation at one position is a single noisy draw of that
+    # position's variability. With one pair of copies it can be ~0 A by chance, and
+    # using it alone would flag nearly every residue, so the pooled floor RMSD (the
+    # typical copy-to-copy discrepancy) is the lower bound: a residue is flagged only
+    # if it moves more than its own copies did AND more than copies typically differ.
+    # RMSD rather than the median because the distribution is heavy-tailed (RMSD is
+    # larger than the median, so the bound is not set by the best-agreeing half), and
+    # rather than p99 because a few floppy loops must not set the bar for the ordered
+    # core: that is the failure of the global rule this mode exists to fix. A position
+    # with no copy value (no pair shares it) has no evidence of its own, so it keeps
+    # the conservative global p99 and is marked "global_p99_fallback". Copies that are
+    # NCS-restrained agree by construction, so any floor is then a lower bound of the
+    # true uncertainty. "global" mode applies p99 to every residue, as it always has.
+    lower_bound = noise["rmsd_A"] if noise is not None else None
     rows = profile["rows"]
+    fallback_rows = 0
     for row in rows:
-        if threshold is None:
+        if noise is None:
+            row["noise_floor_position_A"] = None
+            row["noise_floor_threshold_A"] = None
+            row["noise_floor_basis"] = None
             row["above_noise_floor"] = None
-            row["interpretable"] = None if row["substituted"] else None
+            row["interpretable"] = None
+            continue
+        raw = per_position_all.get(row["uniprot_position"])
+        raw = round(raw, 6) if raw is not None else None
+        if floor_mode == "global":
+            threshold, basis = global_p99, "global_p99"
+        elif raw is None:
+            threshold, basis = global_p99, "global_p99_fallback"
+            fallback_rows += 1
         else:
-            above = row["ca_deviation_A"] > threshold
-            row["above_noise_floor"] = above
-            row["interpretable"] = bool(above and not row["substituted"])
+            threshold, basis = max(raw, lower_bound), "per_position"
+        above = row["ca_deviation_A"] > threshold
+        row["noise_floor_position_A"] = raw
+        row["noise_floor_threshold_A"] = threshold
+        row["noise_floor_basis"] = basis
+        row["above_noise_floor"] = above
+        row["interpretable"] = bool(above and not row["substituted"])
 
     ranked = sorted(rows, key=lambda r: r["ca_deviation_A"], reverse=True)[:max(top_n, 0)]
     substitutions = [{"uniprot_position": r["uniprot_position"], "aa_reference": r["aa_reference"],
@@ -303,15 +380,32 @@ def per_residue_deviation(
                            "shared_positions": len(rows)},
         "superposition": {
             "method": "kabsch_ca",
-            "domain": f"uniprot {domain[0]}-{domain[1]}" if domain else "all_shared_ca",
-            "uniprot_start": domain[0] if domain else None,
-            "uniprot_end": domain[1] if domain else None,
+            "domain": f"uniprot {_format_ranges(domain)}" if domain else "all_shared_ca",
+            "ranges": [list(item) for item in domain] if domain else None,
+            "uniprot_start": domain[0][0] if domain and len(domain) == 1 else None,
+            "uniprot_end": domain[0][1] if domain and len(domain) == 1 else None,
             "residues_used": len(profile["fit_positions"]),
             "rmsd_A": profile["fit_rmsd_A"],
         },
         "substitutions": {"count": len(substitutions), "positions": substitutions},
         "noise_floor": noise,
-        "interpretation_threshold_A": threshold,
+        "floor_policy": {
+            "mode": floor_mode,
+            "applied": noise is not None,
+            "rule": (None if noise is None else
+                     "global p99 of the pooled copy-to-copy deviation, applied to every residue"
+                     if floor_mode == "global" else
+                     "max(per-position copy-to-copy deviation, floor RMSD); global p99 where a position has no copy value"),
+            "global_p99_A": global_p99,
+            "lower_bound_A": lower_bound if floor_mode == "per-position" else None,
+            "lower_bound_basis": "floor_rmsd" if floor_mode == "per-position" else None,
+            "fallback_threshold_A": global_p99 if floor_mode == "per-position" else None,
+            "positions_without_floor_value": fallback_rows,
+            "statistics_positions": (None if noise is None else
+                                     "superposition_ranges" if domain else "all_shared_ca"),
+            "per_position_values_cover": (None if noise is None else "all_positions_shared_by_a_copy_pair"),
+        },
+        "interpretation_threshold_A": global_p99 if floor_mode == "global" else None,
         "per_residue": rows,
         "top_deviations": ranked,
         "limitations": [
@@ -321,6 +415,8 @@ def per_residue_deviation(
              if noise is not None else
              "No noise floor was supplied; deviations are reported without an interpretability threshold."),
             "Residue correspondence is by sequence alignment; sequence variants and modified residues are reported, not hidden.",
+            *(["Per-position floors come from few copies: a position whose copies agree by chance is held to at least the floor RMSD, "
+               "and a position no copy pair shares falls back to the global p99."] if floor_mode == "per-position" else []),
         ],
     }
 
@@ -336,7 +432,8 @@ def write_per_residue_outputs(out_dir: str | Path, document: Mapping[str, Any]) 
     row_fields = ["uniprot_position", "query_auth_seq_id", "query_insertion_code",
                   "against_auth_seq_id", "against_insertion_code", "aa_reference", "aa_query",
                   "aa_against", "substituted", "in_superposition_domain", "ca_deviation_A",
-                  "b_factor_query", "b_factor_against", "above_noise_floor", "interpretable"]
+                  "b_factor_query", "b_factor_against", "above_noise_floor", "interpretable",
+                  "noise_floor_position_A", "noise_floor_threshold_A", "noise_floor_basis"]
     _write_tsv(table, row_fields, document["per_residue"])
     _write_tsv(top, row_fields, document["top_deviations"])
     _json(run, {
@@ -347,6 +444,7 @@ def write_per_residue_outputs(out_dir: str | Path, document: Mapping[str, Any]) 
         "parameters": {"query": document["query"], "against": document["against"],
                        "superposition": document["superposition"],
                        "noise_floor_pairs": document["noise_floor"]["source_pairs"] if document["noise_floor"] else [],
+                       "floor_policy": document["floor_policy"],
                        "interpretation_threshold_A": document["interpretation_threshold_A"]},
         "runtime_versions": {"python": platform.python_version(), "biopython": Bio.__version__,
                              "numpy": np.__version__},
