@@ -128,7 +128,7 @@ python tools/verify_public_showcase.py
 ## Current release status
 
 The repository is public and remains in development. Local implementation work is
-tracked in [IMPLEMENTATION.md](IMPLEMENTATION.md). Collection 2.12 adopts 94 of
+tracked in [IMPLEMENTATION.md](IMPLEMENTATION.md). Collection 2.13 adopts 94 of
 110 required records across six panels. Public workflow run 35295451246 recorded
 passing results for all five release-blocking panels on commit
 `7981148e70c5eaa6424e3608f09cd65bcfb35834`; the retained aggregate execution

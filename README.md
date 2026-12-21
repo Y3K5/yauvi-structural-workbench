@@ -142,7 +142,7 @@ blocks submission:
   2026-08-27; more than six months of active development would be reached only
   after 2027-02-27, conditional on continued substantive public activity.
 - **The changed local candidate is not scientifically qualified.** Collection
-  2.12 adopts 94/110 records. The retained single-machine summary reports
+  2.13 adopts 94/110 records. The retained single-machine summary reports
   67/110 across five executed panels and predates recorded SF-CSA execution.
   Separately, public CI run [35295451246](https://github.com/Y3K5/yauvi-structural-workbench/actions/runs/35295451246)
   passed its configured blocking gate on commit

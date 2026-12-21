@@ -5,6 +5,12 @@ development tree, recorded so the provenance of the published state is explicit.
 
 ## Unreleased
 
+- StructQC gives no reference position to residues that the file itself calls a tag, a linker, a
+  cloning leftover or part of another protein, unless the reference contains them. Before, letters
+  alone could place them anywhere. Qualification v2 moves to
+  collection 2.13, which restates two cases, 2MZQ and 8SSN, without their tag residues. No gate,
+  threshold, split or source changes.
+
 - StructQC places a residue beside a missing stretch by the position labels in the file, or by
   its bonds. Before, a repeated letter could put it on the wrong side of the gap without a
   warning. A place that cannot be settled is now marked. No qualification record, threshold or

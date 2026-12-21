@@ -47,7 +47,7 @@ that turns protein coordinate files into inspectable, checksum-bound evidence
 across six analysis workflows.
 
 **Status statement:** This public-development project has a changed local
-candidate. Qualification v2 collection 2.12 adopts 94 of 110 required records.
+candidate. Qualification v2 collection 2.13 adopts 94 of 110 required records.
 Public workflow run 35295451246 recorded passing outcomes for all five
 release-blocking panels on commit
 `7981148e70c5eaa6424e3608f09cd65bcfb35834`; those results apply to that public

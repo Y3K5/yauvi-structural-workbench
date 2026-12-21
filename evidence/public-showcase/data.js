@@ -460,7 +460,7 @@ window.YAUVI_PUBLIC_SHOWCASE = {
       },
       "qualification_v2": {
         "adopted_records": 94,
-        "collection_version": "2.12",
+        "collection_version": "2.13",
         "non_blocking_unadopted_scope": "membrane alpha-helical stratum",
         "panels": {
           "abl_state_atlas": 14,

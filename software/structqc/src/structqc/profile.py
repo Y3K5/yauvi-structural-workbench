@@ -24,7 +24,7 @@ from Bio.PDB.MMCIF2Dict import MMCIF2Dict
 from . import __version__
 from .core import (
     AA3, MODIFIED_PARENTS, NUCLEIC_ACIDS, InputError, _coordinate_residues, _json_sha256, _parser,
-    _place_chain, _polymers, _provenance, _sequence_letter, _write_json, sha256,
+    _file_notes, _header_notes, _place_chain, _polymers, _provenance, _sequence_letter, _write_json, sha256,
 )
 
 PROFILE_SCHEMA_VERSION = "1.0"
@@ -323,7 +323,9 @@ def profile_structure(
             coordinates = _coordinate_residues(chain)
             observed = "".join(_sequence_letter(r) for r in coordinates)
             if observed:
-                mapping, summary, _ = _place_chain(chain_id, coordinates, observed, reference_sequence, *_declared_positions(cif))
+                mapping, summary, _, _ = _place_chain(chain_id, coordinates, observed, reference_sequence, *_declared_positions(cif),
+                                                        _header_notes(path.read_text(encoding="utf-8", errors="replace")) if cif is None else _file_notes(
+                                                            lambda name: [cif[name]] if isinstance(cif.get(name), str) else list(cif.get(name, []))))
                 first = min(mapping.values()) if mapping else None
                 leading.append({
                     "chain_id": chain_id, "reference_length": len(reference_sequence),

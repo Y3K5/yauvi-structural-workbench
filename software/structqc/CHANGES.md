@@ -1,3 +1,22 @@
+## 2026-12-21 — added residues get no reference position
+
+- mmCIF files name residues that are not part of the natural sequence: expression tags, linkers,
+  cloning leftovers, added start residues, and parts linked to another protein. With a reference
+  sequence these were placed by letters alone, so a tag could get a `sequence_index` far away.
+  They now have none, with `no_position_reason` and a warning, unless the reference contains them.
+- `left_out_residues` in the chain summary counts them. The SEQADV and DBREF lines of a PDB file
+  are read the same way. An added residue with the right letter beside the protein is marked with
+  `sequence_index_alternatives`, "or none".
+- Links with a long accession (DBREF1 and DBREF2) are read. When a link is missing or unreadable, the letters decide, as
+  without notes. Of two fused parts that resemble the reference, the one that fits clearly better counts.
+- Correction: the README said that a tag residue paired with a position has a differing letter.
+  Often the letter is the same.
+- A file without such notes gives the same result as before.
+- Qualification v2 moves to
+  collection 2.13, which restates two cases, 2MZQ and 8SSN, without their tag residues. No gate,
+  threshold, split or source changes.
+  Software checks do not prove biology.
+
 ## 2026-12-20 — residues beside a gap get the right reference position
 
 - With a reference sequence, a residue at the edge of a missing stretch could get a

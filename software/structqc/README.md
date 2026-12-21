@@ -95,8 +95,10 @@ cannot place a residue beside a missing stretch when the same letter stands on b
   other positions (`null` means no position at all). The chain summary counts them as
   `undecided_residues`, and a warning says so. Treat such a position as one of several.
 - Known limits: beside a deletion, insertion or mutation a few residues can still be misplaced
-  without a mark, mostly in files without labels. Residues of an expression tag can be paired
-  with positions before the protein; their letters then differ.
+  without a mark, mostly in files without labels.
+- Residues the file itself calls a tag, a linker, a cloning leftover, an added start residue or part of
+  another protein get no position (`no_position_reason`), unless the reference really contains them.
+  Without such a note in the file, a tag residue can still be given a position.
 
 With no `--chain` and several protein chains, the chains are still laid end to end and placed by
 letters alone. Select one chain, or use `--per-chain`, when positions matter.

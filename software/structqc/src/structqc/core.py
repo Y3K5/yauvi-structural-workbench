@@ -349,6 +349,7 @@ def _gemmi_metadata(path: Path) -> dict[str, Any]:
             raise ValueError("Gemmi found no coordinate models")
         identities: dict[tuple[str, int, str], dict[str, Any]] = {}
         polymers: dict[str, str] = {}
+        notes: dict[str, dict[str, Any]] = {}
         if path.name.lower().endswith((".cif", ".mmcif")):
             block = gemmi.cif.read_file(str(path)).sole_block()
             columns = {name: list(block.find_values(name)) for name in (
@@ -356,6 +357,7 @@ def _gemmi_metadata(path: Path) -> dict[str, Any]:
                 "_atom_site.label_asym_id", "_atom_site.label_seq_id", "_atom_site.label_entity_id",
             )}
             polymers = _polymers(*(list(block.find_values(f"_entity_poly_seq.{name}")) for name in ("entity_id", "num", "mon_id")))
+            notes = _file_notes(lambda name: list(block.find_values(name)))
             count = max((len(values) for values in columns.values()), default=0)
             for index in range(count):
                 def value(name: str) -> str:
@@ -372,9 +374,11 @@ def _gemmi_metadata(path: Path) -> dict[str, Any]:
                     "label_seq_id": label_seq,
                     "entity_id": value("_atom_site.label_entity_id"),
                 })
+        else:
+            notes = _header_notes(path.read_text(encoding="utf-8", errors="replace"))
         return {
             "state": "validated", "backend": "gemmi", "gemmi_version": getattr(gemmi, "__version__", "unknown"),
-            "model_count": len(parsed), "residue_identity": identities, "polymers": polymers,
+            "model_count": len(parsed), "residue_identity": identities, "polymers": polymers, "notes": notes,
         }
     except Exception as exc:
         raise InputError(f"Gemmi coordinate validation failed: {type(exc).__name__}: {exc}") from exc
@@ -576,37 +580,297 @@ def _rest_fits(units: list, n: int, start: int, left: int, size: int) -> bool:
     return int(scores[start]) + int(after[start + b - a + 1]) == left
 
 
+# What a file may call a residue that was added in the laboratory. Such a residue is not part of the natural sequence.
+ADDED = ("expression tag", "his tag", "linker", "cloning artifact", "initiating methionine", "leader sequence", "insertion")
+CLEAR_MATCH = (20, 12, 8)  # of 20 residues in a row 12 have the reference's letters, side by side; a shorter stretch needs 60% and at least 8
+CLEARLY_BETTER = 0.15  # one part of a fusion fits the reference better than another when its share of equal letters is this much higher
+END_PIECE = 3  # this many residues or fewer, next to an added one, may have found their letters elsewhere by chance
+WHOLE_MATCH = 4  # an added stretch this long that matches letter by letter is taken to be in the reference after all
+
+
+def _file_notes(rows: Any) -> dict[str, dict[str, Any]]:
+    """What a mmCIF file says about its own sequence: {entity: {"notes": {label position: words}, "parts": [(entry, first, last)]}}.
+
+    ``rows`` returns one column as a list. ``parts`` are the stretches the file links to a sequence database;
+    ``unread`` is there when such a link could not be read, so that the list may be incomplete."""
+    clean = lambda v: str(v).strip().strip("'\"").strip()
+    column = lambda *names: zip(*([clean(v) for v in rows(n)] for n in names))
+    linked, entity_of, lost = {}, {}, set()
+    out: dict[str, dict[str, Any]] = {}
+    for ref, db, name, entity in column("_struct_ref.id", "_struct_ref.db_name", "_struct_ref.pdbx_db_accession", "_struct_ref.entity_id"):
+        linked[ref] = (f"{'UniProt' if db.upper() == 'UNP' else db} {name}", entity)
+    for align, ref, first, last in column("_struct_ref_seq.align_id", "_struct_ref_seq.ref_id", "_struct_ref_seq.seq_align_beg", "_struct_ref_seq.seq_align_end"):
+        if ref not in linked:
+            lost.add(None)
+            continue
+        name, entity = linked[ref]
+        entity_of[align] = entity
+        if not (first.isdigit() and last.isdigit()):
+            lost.add(entity)
+        else:
+            part = (name, int(first), int(last))
+            found = out.setdefault(entity, {"notes": {}, "parts": []})
+            if part not in found["parts"]:
+                found["parts"].append(part)
+    for align, number, words in column("_struct_ref_seq_dif.align_id", "_struct_ref_seq_dif.seq_num", "_struct_ref_seq_dif.details"):
+        if align in entity_of and number.isdigit() and words.lower() in ADDED:
+            out.setdefault(entity_of[align], {"notes": {}, "parts": []})["notes"][int(number)] = words.lower()
+    for entity, found in out.items():
+        if entity in lost or None in lost:
+            found["unread"] = True
+    return out
+
+
+def _header_notes(text: str) -> dict[str, dict[str, Any]]:
+    """The same from the SEQADV and DBREF lines of a PDB file, by chain and author number: {chain: {"notes": {(number, code): words}, "parts": [...]}}.
+
+    A link with a long accession takes two lines: DBREF1 has the residues, DBREF2 the accession."""
+    out: dict[str, dict[str, Any]] = {}
+    chain = lambda line: out.setdefault(line[12], {"notes": {}, "parts": []})
+    source = lambda line: "UniProt" if line[26:32].strip() == "UNP" else line[26:32].strip()
+    half: dict[str, int] = {}                    # chain: the DBREF1 part that still waits for its accession
+    for line in text.splitlines():
+        if line.startswith(("ATOM", "HETATM", "MODEL")):
+            break
+        try:
+            if line.startswith("SEQADV") and line[49:70].strip().lower() in ADDED:
+                out.setdefault(line[16], {"notes": {}, "parts": []})["notes"][int(line[18:22]), line[22].strip()] = line[49:70].strip().lower()
+            elif line.startswith(("DBREF ", "DBREF1")):
+                long = line[5] == "1"
+                chain(line)["parts"].append((f"{source(line)} {(line[47:67] if long else line[33:41]).strip()}", int(line[14:18]), int(line[20:24])))
+                if long:
+                    half[line[12]] = len(out[line[12]]["parts"]) - 1
+            elif line.startswith("DBREF2") and line[12] in half and line[18:40].strip():
+                parts, n = out[line[12]]["parts"], half.pop(line[12])
+                parts[n] = (f"{parts[n][0].split()[0]} {line[18:40].strip()}", *parts[n][1:])
+        except (ValueError, IndexError):
+            if line.startswith("DBREF") and len(line) > 12:
+                chain(line)["unread"] = True
+    return out
+
+
+def _clear_stretches(some: list[int], letters: str, reference: str) -> list[list[int]]:
+    """The unbroken stretches of ``some`` that the reference clearly contains, each placed on its own.
+
+    Only letters at one distance from the reference count: a short tag can match letter by letter when it is scattered."""
+    width, need, least = CLEAR_MATCH
+    runs: list[list[int]] = []
+    for i in some:
+        if runs and i == runs[-1][-1] + 1:
+            runs[-1].append(i)
+        else:
+            runs.append([i])
+    found = []
+    for run in runs:
+        n = min(width, len(run))
+        if n < least:
+            continue
+        text = "".join(letters[i] for i in run)
+        alone = _sequence_map(text, reference)[0]
+        apart = [alone[k] - k if k in alone and reference[alone[k] - 1] == x else None for k, x in enumerate(text)]
+        if any(piece.count(d) >= (need if n == width else max(least, -(-6 * n // 10)))
+               for piece in (apart[a:a + n] for a in range(len(run) - n + 1)) for d in set(piece) - {None}):
+            found.append(run)
+    return found
+
+
+def _outdone(groups: Mapping[Any, list[int]], letters: str, reference: str) -> set[Any]:
+    """Of several parts that want the same place in the reference, those that fit it clearly worse than another one."""
+    if len(groups) < 2:
+        return set()
+    fit = {}
+    for name, idx in groups.items():
+        text = "".join(letters[i] for i in idx)
+        alone = _sequence_map(text, reference)[0] if text else {}
+        fit[name] = (sum(reference[p - 1] == text[k] for k, p in alone.items()) / max(1, len(text)), set(alone.values()))
+    sure = {name for name, idx in groups.items() if _clear_stretches(idx, letters, reference)}
+    return {a for a, (s, at) in fit.items() for b in sure - {a} if fit[b][0] >= s + CLEARLY_BETTER
+            and 2 * len(at & fit[b][1]) > len(at)}
+
+
+def _outside_reference(letters: str, reference: str, plain: Mapping[int, int], told: Mapping[str, Any] | None, numbers: list[Any]) -> dict[int, str]:
+    """Residues that do not belong to the reference, with the file's words for them. ``numbers`` names each letter the way ``told`` does.
+
+    A reference that is exactly this construct contains the added residues too, so then nothing is left out. A residue
+    without a link to a database counts as added only where the links are complete. They are not when one could not be
+    read, or when a stretch without a link clearly matches the reference: then the letters decide, as without notes."""
+    if not told or reference == letters:
+        return {}
+    place = [n[0] if isinstance(n, tuple) else n for n in numbers]
+    spans = [(name, [i for i, n in enumerate(place) if n is not None and first <= n <= last]) for name, first, last in told["parts"]]
+    same = lambda idx: sum(i in plain and reference[plain[i] - 1] == letters[i] for i in idx) / len(idx) if idx else 0.0
+    inside = {i for _, idx in spans for i in idx}
+    loose = [i for i, n in enumerate(numbers) if i not in inside and n not in told["notes"] and place[i] is not None] if inside else []
+    clear = _clear_stretches(loose, letters, reference)
+    groups: dict[Any, list[int]] = {name: sorted({i for other, idx in spans if other == name for i in idx}) for name, _ in spans}
+    groups.update({n: run for n, run in enumerate(clear)})
+    worse = _outdone(groups, letters, reference)
+    if worse:                                            # the others are judged without them
+        gone = {i for name in worse for i in groups[name]}
+        plain = _sequence_map("".join("*" if i in gone else x for i, x in enumerate(letters)), reference)[0]
+        clear = [run for n, run in enumerate(clear) if n not in worse]
+    share: dict[str, float] = {name: max(same(idx) for other, idx in spans if other == name) for name, _ in spans}
+    best = max([*share.values(), *(same(run) for run in clear)], default=0.0)
+    foreign = {name for name, s in share.items() if name in worse or (best >= 0.5 and s < best / 2)}
+    why: dict[int, str] = {}
+    unlinked = {i for name in worse if isinstance(name, int) for i in groups[name]} if told.get("unread") or clear else set(loose)
+    for i, n in enumerate(numbers):
+        if n in told["notes"]:
+            why[i] = told["notes"][n]
+        elif i in unlinked:
+            why[i] = "not linked to a sequence database"
+    for name, idx in spans:
+        if name in foreign:
+            why.update({i: f"part of another protein, {name}" for i in idx if not any(i in other for n, other in spans if n not in foreign)})
+    return why if len(why) < len(letters) else {}
+
+
+def _same_letter_beside(places: dict[int, int], letters: str, reference: str, out: Mapping[int, str], joined: list[bool] | None = None) -> dict[int, list[int | None]]:
+    """An added residue next to the protein can have the very letter the reference has there. Nothing can tell the two apart:
+    it keeps that place, marked "or none"; a longer match counts as part of the reference."""
+    marked: dict[int, list[int | None]] = {}
+    taken = set(places.values())
+    for start in sorted(places):
+        for step in (-1, 1):
+            i, p, walk = start + step, places[start] + step, []
+            while i in out and i not in places and 0 < p <= len(reference) and p not in taken and letters[i] == reference[p - 1] \
+                    and (joined is None or joined[min(i, i - step)]):
+                walk.append((i, p)); i += step; p += step
+            for i, p in walk:
+                places[i] = p; taken.add(p)
+                if len(walk) < WHOLE_MATCH:
+                    marked[i] = [None]
+    return marked
+
+
+def _carry_on(places: dict[int, int], undecided: dict[int, list[int | None]], size: int) -> None:
+    """A whole sequence whose last few residues fit both directly after the rest and far away: show the direct place first.
+
+    The other place would need a part cut out of the protein, and it stays listed. The same holds for the first residues."""
+    for order, step in ((sorted(places, reverse=True), 1), (sorted(places), -1)):
+        end = []
+        for i in order:
+            if i not in undecided or (end and i != end[-1] - step):
+                break
+            end.append(i)
+        for n in range(len(end), 0, -1):                 # the longest end piece that can move as a whole
+            piece = end[:n]; beside = places.get(piece[-1] - step)
+            if beside is None or abs(places[piece[-1]] - beside) == 1:
+                continue
+            new = {i: beside + step * (abs(i - piece[-1]) + 1) for i in piece}
+            if all(p in undecided[i] and 0 < p <= size for i, p in new.items()):
+                for i, p in new.items():
+                    undecided[i] = sorted([q for q in undecided[i] if q != p] + [places[i]], key=lambda x: (x is None, x or 0)); places[i] = p
+                break
+
+
+def _hold_ends(places: dict[int, int], undecided: dict[int, list[int | None]], out: Mapping[int, str], size: int, joined: list[bool] | None = None) -> None:
+    """One to three residues between an added one and the rest of the protein, placed away from that rest: show the place directly
+    beside it first. A changed residue there finds its letter somewhere else by chance. The other place stays listed.
+    One that found no place at all gets the direct one too, marked "or none"."""
+    taken = set(places.values())
+    for start in sorted(places):
+        for step in (1, -1):                                 # step leads from the protein to the added residue
+            walk = []
+            while start + step * (len(walk) + 1) not in places and start + step * (len(walk) + 1) not in out and len(walk) <= END_PIECE:
+                walk.append(start + step * (len(walk) + 1))
+            new = {i: places[start] + i - start for i in walk}
+            if 0 < len(walk) <= END_PIECE and start + step * (len(walk) + 1) in out and all(0 < p <= size and p not in taken for p in new.values()) \
+                    and all(joined is None or joined[min(i, i - step)] for i in walk):
+                places.update(new); taken.update(new.values()); undecided.update({i: [None] for i in walk})
+    for start in sorted(places):
+        for step in (1, -1):                                 # step leads from the added residue into the protein
+            if start - step not in out or start - step in places:
+                continue
+            piece = [start]
+            while piece[-1] + step in places and places[piece[-1] + step] == places[piece[-1]] + step and len(piece) <= END_PIECE:
+                piece.append(piece[-1] + step)
+            rest = piece[-1] + step
+            if len(piece) > END_PIECE or rest not in places or (places[rest] - places[piece[-1]]) * step <= 1 \
+                    or not all(joined is None or joined[min(i, i + step)] for i in piece):
+                continue
+            new = {i: places[rest] - (rest - i) for i in piece}
+            if all(0 < p <= size and (p not in taken) for p in new.values()):
+                for i, p in new.items():
+                    undecided[i] = sorted({*(q for q in undecided.get(i, []) if q != p), places[i]}, key=lambda x: (x is None, x or 0))
+                    taken.discard(places[i]); taken.add(p); places[i] = p
+
+
+def place_polymer(letters: str, reference: str, told: Mapping[str, Any] | None = None, numbers: list[int] | None = None) -> tuple[dict[int, int], dict[int, list[int | None]], dict[int, str]]:
+    """Place the whole sequence a file declares. Returns the places, the undecided ones, and the residues that have none because of a note."""
+    plain, _ = _sequence_map(letters, reference)
+    why = _outside_reference(letters, reference, plain, told, numbers or list(range(1, len(letters) + 1)))
+    if not why:
+        loose = _slides(plain, letters, reference)
+        _carry_on(plain, loose, len(reference))
+        return plain, loose, {}
+    hidden = "".join("*" if i in why else x for i, x in enumerate(letters))      # a letter that matches nothing
+    places = {i: p for i, p in _sequence_map(hidden, reference)[0].items() if i not in why}
+    undecided = _slides(places, hidden, reference)
+    _carry_on(places, undecided, len(reference))
+    _hold_ends(places, undecided, why, len(reference))
+    undecided.update(_same_letter_beside(places, letters, reference, why))
+    return places, undecided, {i: w for i, w in why.items() if i not in places}
+
+
+def _place_observed(observed: str, reference: str, joined: list[bool]) -> tuple[dict[int, int], dict[int, list[int | None]]]:
+    """Without position labels: by letters, with bonded residues kept side by side."""
+    mapping, _ = _sequence_map(observed, reference)
+    if not mapping:
+        return {}, {}
+    matched = lambda places: sum(reference[p - 1] == observed[i] for i, p in places.items())
+    new, undecided = _place_runs(observed, reference, joined, mapping)
+    if matched(new) < matched(mapping):           # a stretch without room must not push its neighbors away
+        new, undecided = _place_runs(observed, reference, joined, mapping, whole=False)
+    for i, others in _slides(new, observed, reference, joined).items():
+        undecided[i] = sorted({*undecided.get(i, []), *others}, key=lambda x: (x is None, x or 0))
+    return new, undecided
+
+
+def _place(observed: str, reference: str | None, labels: list[int | None] | None, polymer: str | None, joined: list[bool] | None,
+           told: Mapping[str, Any] | None, numbers: list[Any] | None) -> tuple[dict[int, int], dict[str, Any], dict[int, list[int | None]], dict[int, str]]:
+    mapping, summary = _sequence_map(observed, reference)
+    if reference is None or not mapping:
+        return mapping, summary, {}, {}
+    why: dict[int, str] = {}
+    if polymer and labels and all(l and l <= len(polymer) for l in labels) \
+            and sum(polymer[l - 1] == o for l, o in zip(labels, observed)) >= LABEL_AGREEMENT * len(observed):
+        whole, loose, none = place_polymer(polymer, reference, told)
+        new = {i: whole[l - 1] for i, l in enumerate(labels) if l - 1 in whole}
+        undecided = {i: loose[l - 1] for i, l in enumerate(labels) if l - 1 in loose}
+        why = {i: none[l - 1] for i, l in enumerate(labels) if l - 1 in none}
+    elif joined is not None:
+        why = _outside_reference(observed, reference, mapping, told, numbers or labels or []) if told and (numbers or labels) else {}
+        if why:
+            own = [i for i in range(len(observed)) if i not in why]
+            places, open_ = _place_observed("".join(observed[i] for i in own), reference,
+                                            [joined[i] and i + 1 not in why for i in own])
+            new, undecided = {own[i]: p for i, p in places.items()}, {own[i]: o for i, o in open_.items()}
+            _hold_ends(new, undecided, why, len(reference), joined)
+            undecided.update(_same_letter_beside(new, observed, reference, why, joined))
+            why = {i: w for i, w in why.items() if i not in new}
+        else:
+            new, undecided = _place_observed(observed, reference, joined)
+    else:
+        return mapping, summary, {}, {}
+    if new != mapping:
+        mapping, summary = new, _summary(new, observed, reference)
+    if why:
+        summary["left_out_residues"] = len(why)
+    return mapping, summary, undecided, why
+
+
 def place_on_reference(observed: str, reference: str | None, *, labels: list[int | None] | None = None,
-                       polymer: str | None = None, joined: list[bool] | None = None) -> tuple[dict[int, int], dict[str, Any], dict[int, list[int | None]]]:
+                       polymer: str | None = None, joined: list[bool] | None = None,
+                       told: Mapping[str, Any] | None = None) -> tuple[dict[int, int], dict[str, Any], dict[int, list[int | None]]]:
     """Reference position of every observed residue.
 
     Letters alone cannot say on which side of a missing stretch a residue stands when the same letter is on both sides.
     ``labels`` and ``polymer`` are the file's own positions and its whole sequence: that sequence is placed and each residue
     read off by its label. Without them ``joined`` (is residue i bonded to i+1) keeps bonded residues together. The third
-    value lists residues that fit more than one place equally well; their position is one of several, not a finding."""
-    mapping, summary = _sequence_map(observed, reference)
-    if reference is None or not mapping:
-        return mapping, summary, {}
-    undecided: dict[int, list[int | None]] = {}
-    if polymer and labels and all(l and l <= len(polymer) for l in labels) \
-            and sum(polymer[l - 1] == o for l, o in zip(labels, observed)) >= LABEL_AGREEMENT * len(observed):
-        whole, _ = _sequence_map(polymer, reference)
-        loose = _slides(whole, polymer, reference)
-        new = {i: whole[l - 1] for i, l in enumerate(labels) if l - 1 in whole}
-        undecided = {i: loose[l - 1] for i, l in enumerate(labels) if l - 1 in loose}
-    elif joined is not None:
-        def matched(places: Mapping[int, int]) -> int:
-            return sum(reference[p - 1] == observed[i] for i, p in places.items())
-        new, undecided = _place_runs(observed, reference, joined, mapping)
-        if matched(new) < matched(mapping):       # a stretch without room must not push its neighbors away
-            new, undecided = _place_runs(observed, reference, joined, mapping, whole=False)
-        for i, others in _slides(new, observed, reference, joined).items():
-            undecided[i] = sorted({*undecided.get(i, []), *others}, key=lambda x: (x is None, x or 0))
-    else:
-        return mapping, summary, {}
-    if new != mapping:
-        mapping, summary = new, _summary(new, observed, reference)
-    return mapping, summary, undecided
+    value lists residues that fit more than one place equally well; their position is one of several, not a finding.
+    ``told`` is what the file says about added residues, by label; those get no position unless the reference contains them."""
+    return _place(observed, reference, labels, polymer, joined, told, None)[:3]
 
 
 def _polymers(entities: Any, numbers: Any, monomers: Any) -> dict[str, str]:
@@ -620,13 +884,17 @@ def _polymers(entities: Any, numbers: Any, monomers: Any) -> dict[str, str]:
 
 
 def _place_chain(chain_id: str, amino: list[Any], observed: str, reference: str | None, identities: Mapping[Any, Mapping[str, Any]],
-                 polymers: Mapping[str, str]) -> tuple[dict[int, int], dict[str, Any], dict[int, list[int | None]]]:
+                 polymers: Mapping[str, str], notes: Mapping[str, Mapping[str, Any]] | None = None
+                 ) -> tuple[dict[int, int], dict[str, Any], dict[int, list[int | None]], dict[int, str]]:
+    """Places, summary, undecided residues, and the residues without a place because the file calls them added."""
     rows = [identities.get((chain_id, int(r.id[1]), str(r.id[2]).strip()), {}) for r in amino]
     entities = {str(x.get("entity_id", "")) for x in rows}
+    entity = next(iter(entities)) if len(entities) == 1 else None
     links = [_link(p, q) for p, q in zip(amino, amino[1:])]
-    return place_on_reference(observed, reference, labels=[x.get("label_seq_id") for x in rows],
-                              polymer=polymers.get(next(iter(entities))) if len(entities) == 1 else None,
-                              joined=[bool(x and not x[0]) for x in links] + [False])
+    by_label = any(x.get("label_seq_id") for x in rows)
+    return _place(observed, reference, [x.get("label_seq_id") for x in rows], polymers.get(entity) if entity is not None else None,
+                  [bool(x and not x[0]) for x in links] + [False], (notes or {}).get(entity if by_label else chain_id),
+                  None if by_label else [(int(r.id[1]), str(r.id[2]).strip()) for r in amino])
 
 
 def protein_chain_ids(structure_path: str | Path, *, model_index: int = 0, file_name: str | None = None) -> list[str]:
@@ -757,7 +1025,8 @@ def analyze(
 
     chain_maps: dict[str, tuple[dict[int, int], dict[str, Any]]] = {}
     undecided: dict[tuple[str, int], list[int | None]] = {}
-    declared = (gemmi_metadata["residue_identity"], gemmi_metadata.get("polymers", {}))
+    declared = (gemmi_metadata["residue_identity"], gemmi_metadata.get("polymers", {}), gemmi_metadata.get("notes", {}))
+    left_out: dict[tuple[str, int], str] = {}
     if per_chain:
         # Opt-in: the reference is aligned to each protein chain on its own, so every
         # chain gets its own residue map and coverage figure. There is no single
@@ -765,7 +1034,8 @@ def analyze(
         mapping = {}
         for chain_id, amino, observed in chain_entries:
             if amino:
-                placed, summary, open_ = _place_chain(chain_id, amino, observed, reference_sequence, *declared)
+                placed, summary, open_, none = _place_chain(chain_id, amino, observed, reference_sequence, *declared)
+                left_out.update({(chain_id, i): why for i, why in none.items()})
                 if open_:
                     summary["undecided_residues"] = len(open_)
                     undecided.update({(chain_id, i): others for i, others in open_.items()})
@@ -779,7 +1049,8 @@ def analyze(
     else:
         with_residues = [entry for entry in chain_entries if entry[1]]
         if len(with_residues) == 1:
-            mapping, completeness, open_ = _place_chain(*with_residues[0], reference_sequence, *declared)
+            mapping, completeness, open_, none = _place_chain(*with_residues[0], reference_sequence, *declared)
+            left_out.update({(with_residues[0][0], i): why for i, why in none.items()})
             if open_:
                 completeness["undecided_residues"] = len(open_)
                 undecided.update({(with_residues[0][0], i): others for i, others in open_.items()})
@@ -789,6 +1060,11 @@ def analyze(
         warnings.append(
             f"{len(undecided)} residue(s) fit more than one place in the reference sequence about equally well; neither the file's "
             "position labels nor its bonds can settle it, so the position given is one of several")
+    if left_out:
+        kinds = sorted(set(left_out.values()))
+        warnings.append(
+            f"{len(left_out)} residue(s) have no position in the reference sequence, because the file itself says they are not part of it: "
+            + "; ".join(f"{why} ({sum(v == why for v in left_out.values())})" for why in kinds))
     for chain_id, amino, observed in chain_entries:
         missing_backbone = 0
         nonstandard = 0
@@ -819,6 +1095,7 @@ def analyze(
                 "model_index": model_index,
                 "sequence_index": chain_maps[chain_id][0].get(local_index) if per_chain else mapping.get(global_index),
                 **({"sequence_index_alternatives": undecided[chain_id, local_index]} if (chain_id, local_index) in undecided else {}),
+                **({"no_position_reason": left_out[chain_id, local_index]} if (chain_id, local_index) in left_out else {}),
                 "missing_backbone_atoms": missing,
                 "altlocs": altlocs,
                 "mean_b_factor": round(float(np.mean(b_factors)), 6) if b_factors else None,

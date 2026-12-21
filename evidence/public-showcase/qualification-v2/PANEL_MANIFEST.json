@@ -1,7 +1,7 @@
 {
   "schema_version": "2.0",
   "collection_id": "yauvi-structural-public-qualification-v2",
-  "collection_version": "2.12",
+  "collection_version": "2.13",
   "manifest_state": "source_adoption_required",
   "immutability_policy": "Thresholds, expected labels, splits, and adopted source checksums are never edited in place. A scientific change requires a new collection version.",
   "threshold_revisions": [
@@ -292,6 +292,28 @@
       "records_unaffected": false,
       "saved_results": "Files under results/ are dated executions and are not rewritten. 1DNC, 1DO8, 2GQG, 2V7A and 7W7X there carry older break counts.",
       "what_this_does_not_assert": "No gate reads chain_breaks, so a passing panel does not validate it. This does not qualify structure_qc. Two other StructQC limits that wait for a collection version are not part of this one: the concatenated map for files with several chains, and the false CHAI header warning."
+    },
+    {
+      "collection_version": "2.13",
+      "date": "2026-12-21",
+      "scope": "structure_qc engine correction, and two held_out records: v2-structqc-xray-held-8SSN and v2-structqc-nmr-held-2MZQ. No threshold, gate, coverage rule, split or source checksum changes. No other record, panel or stratum is touched.",
+      "change": [
+        "structqc: residues that the coordinate file itself calls an expression tag, a linker, a cloning artifact, an added start residue or part of another protein get no reference position, unless the reference contains them",
+        "v2-structqc-xray-held-8SSN expected_result.residue_identity.mapped_residues: 420 -> 419",
+        "v2-structqc-xray-held-8SSN expected_result.residue_identity.coverage_fraction: 0.371681 -> 0.370796",
+        "v2-structqc-xray-held-8SSN expected_result.residue_identity.identity_fraction: 0.997619 -> 1.0",
+        "v2-structqc-nmr-held-2MZQ expected_result.residue_identity.mapped_residues: 101 -> 99",
+        "v2-structqc-nmr-held-2MZQ expected_result.residue_identity.coverage_fraction: 0.236534 -> 0.23185"
+      ],
+      "evidence": "The new values were derived from the text of each coordinate file and its reference sequence, by the file's own numbering and without StructQC. In 8SSN 419 observed residues of chain A lie in the part linked to P00519, all with the reference's letter; the one outside is GLY82. In 2MZQ 99 lie in the part linked to P25555, all with the reference's letter; the two outside are GLY327 and SER328. The files call all three an expression tag. The corrected engine passes 16 of 16 StructQC cases and 2 of 2 controls with these values. The earlier engine fails exactly these two cases.",
+      "rationale": "A residue added in the laboratory is not part of the natural protein. The earlier values came from an engine that matched letters alone: it put the two tag residues of 2MZQ at 262 and 263, while the protein starts at 329.",
+      "why_now": "The engine correction cannot be adopted without it: identity is gated against the declared expectation.",
+      "effect_on_the_identity_gate": "v2-structqc-xray-held-8SSN no longer has an identity below 1. The gate still meets a declared difference in v2-structqc-xray-held-2V7A, whose engineered T315I gives 0.99631.",
+      "held_out_note": "Both records are held out. Their restated values follow from the files, not from tuning, but the correction was made knowing that they would change. They are not an independent test of it.",
+      "reproduction": "Executed on macOS arm64, Python 3.11, from the repository's own sources. Cross-machine runs are made by Qualification v2 CI on the commit that carries this entry and were not available when it was written.",
+      "records_unaffected": false,
+      "saved_results": "Files under results/ are dated executions and are not rewritten. 8SSN and 2MZQ there carry the older values. ADOPTION_SCOPING.md is a dated record and keeps its table.",
+      "what_this_does_not_assert": "This does not qualify structure_qc. A file without such notes is read as before, so a tag in it can still be given a position."
     }
   ],
   "execution_policy": {
@@ -3084,12 +3106,13 @@
               "provenance": "provenance/8SSN.provenance.json"
             },
             "residue_identity": {
-              "identity_fraction": 0.997619,
-              "coverage_fraction": 0.371681,
-              "mapped_residues": 420,
+              "identity_fraction": 1.0,
+              "coverage_fraction": 0.370796,
+              "mapped_residues": 419,
               "reference_length": 1130,
               "coordinate_residues": 420,
-              "state": "evaluated"
+              "state": "evaluated",
+              "revision_note": "Restated in collection 2.13. GLY82 is an expression tag by the file's own _struct_ref_seq_dif record and lies outside the part it links to P00519 (label 2-448 to 64-510). It has no position in the reference. The other 419 residues all have the reference's letter: 419/1130 = 0.370796."
             },
             "chain_summary": {
               "chain_breaks": 5,
@@ -3812,11 +3835,12 @@
             },
             "residue_identity": {
               "identity_fraction": 1.0,
-              "coverage_fraction": 0.236534,
-              "mapped_residues": 101,
+              "coverage_fraction": 0.23185,
+              "mapped_residues": 99,
               "reference_length": 427,
               "coordinate_residues": 101,
-              "state": "evaluated"
+              "state": "evaluated",
+              "revision_note": "Restated in collection 2.13. GLY327 and SER328 are an expression tag by the file's own _struct_ref_seq_dif record and lie outside the part it links to P25555 (label 3-101 to 329-427). They have no position in the reference; before, their letters were matched at 262 and 263. 99/427 = 0.23185."
             },
             "chain_summary": {
               "chain_breaks": 0,

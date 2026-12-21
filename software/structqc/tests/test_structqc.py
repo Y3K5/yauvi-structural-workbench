@@ -465,3 +465,192 @@ def test_a_stretch_without_room_does_not_push_the_protein_away():
         assert matched(places) >= matched(_sequence_map(observed, reference)[0])
         silent = [i for i, p in enumerate(true) if p and places.get(i) != p and p not in open_.get(i, [])]
         assert not silent, (observed, silent)
+
+
+# --- residues the file itself calls added ---
+
+_NATURAL = 'MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQFEVVHSLAKWKRQTLGQHDFSAGEGLYTHMKALR'
+
+
+def _told(notes, *parts):
+    return {'notes': dict(notes), 'parts': [('UniProt P1', *parts)]}
+
+
+def test_a_tag_named_by_the_file_gets_no_position():
+    from structqc.core import place_on_reference, place_polymer
+    polymer = 'GSSGSSG' + _NATURAL[20:80]                              # the tag letters also occur further on, by chance
+    n = len(polymer); labels = list(range(1, n + 1)); told = _told({i: 'expression tag' for i in range(1, 8)}, 8, n)
+    before, _, _ = place_on_reference(polymer, _NATURAL, labels=labels, polymer=polymer)
+    assert any(i in before for i in range(7))                          # without the note, letters alone place part of it
+    places, summary, open_ = place_on_reference(polymer, _NATURAL, labels=labels, polymer=polymer, told=told)
+    assert places == {i + 7: i + 21 for i in range(60)} and open_ == {} and summary['left_out_residues'] == 7
+    assert set(place_polymer(polymer, _NATURAL, told)[2].values()) == {'expression tag'}
+
+
+def test_a_reference_that_contains_the_tag_keeps_it():
+    from structqc.core import place_on_reference
+    polymer = 'GSSGSSG' + _NATURAL[20:80]; n = len(polymer); labels = list(range(1, n + 1))
+    told = _told({i: 'expression tag' for i in range(1, 8)}, 8, n)
+    for reference, shift in ((polymer, 0), ('WWWWW' + polymer + 'WWWWW', 5)):
+        places, summary, open_ = place_on_reference(polymer, reference, labels=labels, polymer=polymer, told=told)
+        assert places == {i: i + 1 + shift for i in range(n)} and open_ == {} and 'left_out_residues' not in summary
+
+
+def test_an_added_residue_with_the_right_letter_beside_the_protein_is_marked():
+    from structqc.core import place_on_reference
+    polymer = 'WW' + _NATURAL[19] + _NATURAL[20:80]; n = len(polymer); labels = list(range(1, n + 1))
+    places, _, open_ = place_on_reference(polymer, _NATURAL, labels=labels, polymer=polymer, told=_told({1: 'linker', 2: 'linker', 3: 'linker'}, 4, n))
+    assert places[2] == 20 and open_ == {2: [None]} and 0 not in places and 1 not in places
+
+
+def test_a_fusion_partner_gets_no_position():
+    from structqc.core import place_on_reference
+    partner = 'KIEEGKLVIWINGDKGYNGLAEVGKKFEKDTGIKVTVEHPDKLEEKFPQV'; polymer = partner + _NATURAL[30:]; n = len(polymer); labels = list(range(1, n + 1))
+    told = {'notes': {}, 'parts': [('UniProt P2', 1, len(partner)), ('UniProt P1', len(partner) + 1, n)]}
+    places, summary, _ = place_on_reference(polymer, _NATURAL, labels=labels, polymer=polymer, told=told)
+    assert places == {len(partner) + i: 31 + i for i in range(len(_NATURAL) - 30)} and summary['left_out_residues'] == len(partner)
+    other, _, _ = place_on_reference(polymer, 'M' + partner + 'GG', labels=labels, polymer=polymer, told=told)   # the partner's own sequence
+    assert other == {i: i + 2 for i in range(len(partner))}
+
+
+def test_the_end_of_a_whole_sequence_carries_on_directly():
+    from structqc.core import place_polymer
+    reference = _NATURAL + 'WWWWWWWW' + _NATURAL[60:62]
+    places, open_, _ = place_polymer(_NATURAL[:62], reference)
+    assert places == {i: i + 1 for i in range(62)}
+    assert all(None not in others for others in open_.values()) and set(open_) <= {60, 61}
+
+
+def _with_notes(path, tag):
+    path.write_text(path.read_text() + """#
+loop_
+_struct_ref.id
+_struct_ref.db_name
+_struct_ref.pdbx_db_accession
+_struct_ref.entity_id
+1 UNP P1 1
+#
+loop_
+_struct_ref_seq.align_id
+_struct_ref_seq.ref_id
+_struct_ref_seq.seq_align_beg
+_struct_ref_seq.seq_align_end
+1 1 %d 999
+#
+loop_
+_struct_ref_seq_dif.align_id
+_struct_ref_seq_dif.seq_num
+_struct_ref_seq_dif.details
+%s
+#
+""" % (tag + 1, '\n'.join(f"1 {i} 'expression tag'" for i in range(1, tag + 1))))
+
+
+def test_the_result_and_the_profile_read_the_notes_of_the_file(tmp_path):
+    from structqc.profile import profile_structure
+    import json
+    path, seq = _gapped(tmp_path, missing=[]); _with_notes(path, 3)
+    reference = 'WYWYW' + seq[3:]
+    found = analyze(path, reference_sequence=reference, chain='A'); rows = found['residues'][:4]
+    assert [r['sequence_index'] for r in rows] == [None, None, None, 6]
+    assert [r.get('no_position_reason') for r in rows] == ['expression tag'] * 3 + [None]
+    assert any('the file itself says' in w and 'expression tag (3)' in w for w in found['warnings'])
+    assert 'no_position_reason' not in json.dumps(analyze(path, reference_sequence=seq, chain='A')['residues'])
+    assert '"first_mapped_reference_position": 6' in json.dumps(profile_structure(path, reference_sequence=reference, reference_id='x'))
+
+
+def test_the_notes_of_a_pdb_file_are_read_too():
+    from structqc.core import _header_notes, _place
+    head = ('DBREF  1ABC A    4    63  UNP    P1       XXX_HUMAN       21     80\n'
+            + ''.join(f'SEQADV 1ABC {r} A {i:>4}  UNP  P1                  EXPRESSION TAG\n' for i, r in ((1, 'GLY'), (2, 'ALA'), (3, 'ALA'))))
+    told = _header_notes(head)['A']
+    assert told == {'notes': {(1, ''): 'expression tag', (2, ''): 'expression tag', (3, ''): 'expression tag'}, 'parts': [('UniProt P1', 4, 63)]}
+    observed = 'GAA' + _NATURAL[20:80]
+    places, _, _, why = _place(observed, _NATURAL, None, None, [True] * 62 + [False], told, [(i, '') for i in range(1, 64)])
+    assert places == {i + 3: i + 21 for i in range(60)} and set(why) == {0, 1, 2}
+
+
+def test_the_result_reads_the_notes_of_a_pdb_file(tmp_path):
+    path, seq = _gapped(tmp_path, labels=False, missing=[])
+    first = [r['auth_seq_id'] for r in analyze(path, chain='A')['residues']][:3]
+    path.write_text(''.join(f'SEQADV 1ABC XXX A {n:>4}  UNP  P1                  EXPRESSION TAG\n' for n in first) + path.read_text())
+    rows = analyze(path, reference_sequence='WYWYW' + seq[3:], chain='A')['residues'][:4]
+    assert [(r['sequence_index'], r.get('no_position_reason')) for r in rows] == [(None, 'expression tag')] * 3 + [(6, None)]
+
+
+def test_the_exact_construct_as_reference_leaves_no_doubt():
+    from structqc.core import place_polymer
+    polymer = 'S' + _NATURAL[20:80]; told = _told({1: 'expression tag'}, 2, 61)
+    assert place_polymer(polymer, polymer, told) == ({i: i + 1 for i in range(61)}, {}, {})
+    assert place_polymer(polymer, polymer + 'WWW', told)[1] == {0: [None]}        # a longer reference: the S may be chance
+
+
+def test_residues_outside_every_linked_part_count_as_added():
+    from structqc.core import place_polymer
+    polymer = 'GSSGSSG' + _NATURAL[20:80]
+    places, _, why = place_polymer(polymer, _NATURAL, _told({}, 8, 67))
+    assert places == {i + 7: i + 21 for i in range(60)} and set(why.values()) == {'not linked to a sequence database'}
+
+
+def test_a_letter_beside_the_protein_counts_only_when_bonded():
+    from structqc.core import _place
+    observed = 'S' + _NATURAL[20:80]; told = _told({1: 'expression tag'}, 2, 61); numbers = list(range(1, 62))
+    for bonded, places in ((True, {0: 20}), (False, {})):
+        found = _place(observed, _NATURAL, None, None, [bonded] + [True] * 59 + [False], told, numbers)
+        assert {i: p for i, p in found[0].items() if i == 0} == places
+
+
+def test_a_linker_does_not_pull_the_protein_out_of_place():
+    from structqc.core import place_polymer
+    polymer = 'EYHGLHDGADAQIVKYSYGGSGSGSKWTDSLHLFSMLNEIMKAMAIWYHNVEKDC'         # GSGSGS stands in place of the loop PTLFV
+    reference = 'HFGDVCEYHGLHDGADAQIVKYSYGPTLFVKWTDSLHLFSMLNEIMKAMAIWYHNVEKDC'
+    told = {'notes': {i: 'linker' for i in range(20, 26)}, 'parts': [('U', 1, 19), ('U', 26, 55)]}
+    places, open_, why = place_polymer(polymer, reference, told)
+    assert places == {**{i: i + 7 for i in range(19)}, **{i: i + 6 for i in range(25, 55)}} and open_ == {} and len(why) == 6
+
+
+def test_an_added_residue_never_takes_a_place_the_protein_holds():
+    from structqc.core import place_polymer
+    polymer = _NATURAL[:30] + _NATURAL[30] + _NATURAL[30:60]                   # one extra residue, the same letter as the next
+    places, _, why = place_polymer(polymer, _NATURAL, {'notes': {31: 'insertion'}, 'parts': [('U', 1, 30), ('U', 32, 61)]})
+    assert places == {**{i: i + 1 for i in range(30)}, **{i: i for i in range(31, 61)}} and why == {30: 'insertion'}
+
+
+
+def _link(first, last, name, long=False):
+    if long:
+        return f"DBREF1 1XYZ A {first:>4}  {last:>4}  UNP                  {name + '_XXXXX':<20}\nDBREF2 1XYZ A     {name:<22}     {1:>10}  {last - first + 1:>10}\n"
+    return f"DBREF  1XYZ A {first:>4}  {last:>4}  UNP    {name:<8} ABCD_HUMAN   {1:>5}  {last - first + 1:>5}\n"
+
+
+def test_links_with_a_long_accession_and_unreadable_ones_are_read_as_such():
+    from structqc.core import _header_notes
+    assert _header_notes(_link(1, 40, 'P01112') + _link(41, 168, 'A0A0K8P6T7', long=True)) == {
+        'A': {'notes': {}, 'parts': [('UniProt P01112', 1, 40), ('UniProt A0A0K8P6T7', 41, 168)]}}
+    assert _header_notes(_link(1, 40, 'P01112').replace('   1 ', '   ? ', 1))['A'] == {'notes': {}, 'parts': [], 'unread': True}
+
+
+def test_a_link_list_with_a_part_missing_does_not_push_the_protein_out():
+    from structqc.core import place_polymer
+    partner = 'WYHWCWYHCWWHYCWHWYCHW' * 2; core = _NATURAL[20:80]
+    for parts in ([('UniProt P2', 1, 42)], [('UniProt P2', 1, 42), ('UniProt P1', 43, 102)]):
+        places, _, why = place_polymer(partner + core, _NATURAL, {'notes': {}, 'parts': parts})
+        assert places == {42 + i: 21 + i for i in range(60)} and set(why) == set(range(42))
+
+
+def test_a_partner_that_resembles_the_target_does_not_fill_a_gap_in_it():
+    import random
+    from structqc.core import place_polymer
+    r = random.Random(5); letters = 'ACDEFGHIKLMNPQRSTVWY'
+    for _ in range(10):
+        target = ''.join(r.choice(letters) for _ in range(120)); alike = ''.join(x if r.random() < .6 else r.choice(letters) for x in target)
+        core, true = target[:50] + target[62:], [*range(1, 51), *range(63, 121)]
+        places, open_, _ = place_polymer(core + alike, target, {'notes': {}, 'parts': [('UniProt P1', 1, 108), ('UniProt P2', 109, 228)]})
+        assert {i: p for i, p in places.items() if i not in open_} == {i: p for i, p in enumerate(true) if i not in open_}
+
+
+def test_a_changed_residue_beside_the_tag_stays_beside_the_protein():
+    from structqc.core import place_polymer
+    core = _NATURAL[20:79] + ('W' if _NATURAL[79] != 'W' else 'Y'); reference = _NATURAL[:82]
+    places, open_, _ = place_polymer(core + 'KKKK', reference, {'notes': {i: 'expression tag' for i in range(61, 65)}, 'parts': [('UniProt P1', 1, 60)]})
+    assert {i: places.get(i) for i in range(60)} == {i: 21 + i for i in range(60)} and 59 in open_
