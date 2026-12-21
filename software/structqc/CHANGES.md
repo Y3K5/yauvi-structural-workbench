@@ -1,3 +1,15 @@
+## 2026-12-20 — residues beside a gap get the right reference position
+
+- With a reference sequence, a residue at the edge of a missing stretch could get a
+  `sequence_index` on the wrong side of it, without a warning, when the same letter stood on
+  both sides. Positions now follow the mmCIF position labels, else the bonds between residues.
+- `sequence_index_alternatives` on a residue and `undecided_residues` in the chain summary are
+  new. They appear only where a residue fits another place about equally well, with a warning.
+- `profile` uses the same placement for the first mapped position.
+- Several protein chains with neither `--chain` nor `--per-chain` are placed as before.
+- No qualification record, threshold or collection version changes. Software checks do not
+  prove biology.
+
 ## 2026-12-20 — a validation report of another protein is refused
 
 - `run` and `analyze` compare the validation report with the structure. Before, the report of

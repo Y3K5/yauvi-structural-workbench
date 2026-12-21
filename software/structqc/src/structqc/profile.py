@@ -24,7 +24,7 @@ from Bio.PDB.MMCIF2Dict import MMCIF2Dict
 from . import __version__
 from .core import (
     AA3, MODIFIED_PARENTS, NUCLEIC_ACIDS, InputError, _coordinate_residues, _json_sha256, _parser,
-    _provenance, _sequence_letter, _sequence_map, _write_json, sha256,
+    _place_chain, _polymers, _provenance, _sequence_letter, _write_json, sha256,
 )
 
 PROFILE_SCHEMA_VERSION = "1.0"
@@ -209,6 +209,20 @@ def _declared_text(value: Any, label: str) -> str:
     return text
 
 
+def _declared_positions(cif: Mapping[str, Any] | None) -> tuple[dict[Any, dict[str, Any]], dict[str, str]]:
+    """The position labels and whole sequences a mmCIF file states for itself."""
+    if cif is None:
+        return {}, {}
+    rows = lambda name: [cif[name]] if isinstance(cif.get(name), str) else list(cif.get(name, []))
+    identities: dict[Any, dict[str, Any]] = {}
+    for chain, number, code, label, entity in zip(*(rows("_atom_site." + n) for n in (
+            "auth_asym_id", "auth_seq_id", "pdbx_PDB_ins_code", "label_seq_id", "label_entity_id"))):
+        if number.lstrip("-").isdigit():
+            identities.setdefault((chain, int(number), code.replace("?", "").replace(".", "")),
+                                  {"label_seq_id": int(label) if label.isdigit() else None, "entity_id": entity})
+    return identities, _polymers(*(rows("_entity_poly_seq." + n) for n in ("entity_id", "num", "mon_id")))
+
+
 def profile_structure(
     structure_path: str | Path,
     *,
@@ -306,9 +320,10 @@ def profile_structure(
             breaks.append({"chain_id": chain_id, "peptide_breaks": len(after), "after": after})
 
         if reference_sequence is not None:
-            observed = "".join(_sequence_letter(r) for r in _coordinate_residues(chain))
+            coordinates = _coordinate_residues(chain)
+            observed = "".join(_sequence_letter(r) for r in coordinates)
             if observed:
-                mapping, summary = _sequence_map(observed, reference_sequence)
+                mapping, summary, _ = _place_chain(chain_id, coordinates, observed, reference_sequence, *_declared_positions(cif))
                 first = min(mapping.values()) if mapping else None
                 leading.append({
                     "chain_id": chain_id, "reference_length": len(reference_sequence),

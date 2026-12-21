@@ -348,12 +348,14 @@ def _gemmi_metadata(path: Path) -> dict[str, Any]:
         if len(parsed) == 0:
             raise ValueError("Gemmi found no coordinate models")
         identities: dict[tuple[str, int, str], dict[str, Any]] = {}
+        polymers: dict[str, str] = {}
         if path.name.lower().endswith((".cif", ".mmcif")):
             block = gemmi.cif.read_file(str(path)).sole_block()
             columns = {name: list(block.find_values(name)) for name in (
                 "_atom_site.auth_asym_id", "_atom_site.auth_seq_id", "_atom_site.pdbx_PDB_ins_code",
                 "_atom_site.label_asym_id", "_atom_site.label_seq_id", "_atom_site.label_entity_id",
             )}
+            polymers = _polymers(*(list(block.find_values(f"_entity_poly_seq.{name}")) for name in ("entity_id", "num", "mon_id")))
             count = max((len(values) for values in columns.values()), default=0)
             for index in range(count):
                 def value(name: str) -> str:
@@ -372,7 +374,7 @@ def _gemmi_metadata(path: Path) -> dict[str, Any]:
                 })
         return {
             "state": "validated", "backend": "gemmi", "gemmi_version": getattr(gemmi, "__version__", "unknown"),
-            "model_count": len(parsed), "residue_identity": identities,
+            "model_count": len(parsed), "residue_identity": identities, "polymers": polymers,
         }
     except Exception as exc:
         raise InputError(f"Gemmi coordinate validation failed: {type(exc).__name__}: {exc}") from exc
@@ -444,10 +446,17 @@ def _sequence_map(observed: str, reference: str | None) -> tuple[dict[int, int],
     for (rs, re), (os, oe) in zip(alignment.aligned[0], alignment.aligned[1]):
         for offset in range(min(re - rs, oe - os)):
             mapping[int(os + offset)] = int(rs + offset + 1)
+    return mapping, _summary(mapping, observed, reference)
+
+
+LABEL_AGREEMENT = 0.8  # the file's labels are used when at least this share of the letters agrees
+
+
+def _summary(mapping: Mapping[int, int], observed: str, reference: str) -> dict[str, Any]:
     identity = sum(
         1 for oi, ri in mapping.items() if oi < len(observed) and reference[ri - 1] == observed[oi]
     )
-    return mapping, {
+    return {
         "state": "evaluated",
         "reference_length": len(reference),
         "coordinate_residues": len(observed),
@@ -455,6 +464,169 @@ def _sequence_map(observed: str, reference: str | None) -> tuple[dict[int, int],
         "identity_fraction": round(identity / len(mapping), 6) if mapping else 0.0,
         "coverage_fraction": round(len(set(mapping.values())) / len(reference), 6),
     }
+
+
+def _slides(mapping: Mapping[int, int], letters: str, reference: str, joined: list[bool] | None = None) -> dict[int, list[int | None]]:
+    """Residues of one continuous stretch that fit equally well on the other side of a missing or extra part.
+
+    Returns {index: other positions}. None in the list means "or no reference position at all"."""
+    out: dict[int, list[int | None]] = {}
+    ordered = sorted(mapping)
+    for i, j in zip(ordered, ordered[1:]):
+        p, q = mapping[i], mapping[j]
+        if joined is not None and not all(joined[i:j]):
+            continue
+        if j == i + 1 and q > p + 1:            # the reference has residues this stretch lacks
+            k = 0
+            while j + k < len(letters) and mapping.get(j + k) == q + k and letters[j + k] == reference[q + k - 1] == reference[p + k]:
+                out.setdefault(j + k, []).append(p + 1 + k); k += 1
+            k = 0
+            while i - k >= 0 and mapping.get(i - k) == p - k and letters[i - k] == reference[p - k - 1] == reference[q - 2 - k]:
+                out.setdefault(i - k, []).append(q - 1 - k); k += 1
+        elif j > i + 1 and q == p + 1:          # this stretch has residues the reference lacks
+            for k in range(min(j - i - 1, len(letters) - j)):
+                if mapping.get(j + k) != q + k or not letters[i + 1 + k] == letters[j + k] == reference[q + k - 1]:
+                    break
+                out.setdefault(j + k, []).append(None); out.setdefault(i + 1 + k, []).append(q + k)
+            for k in range(min(j - i - 1, i + 1)):
+                if mapping.get(i - k) != p - k or not letters[j - 1 - k] == letters[i - k] == reference[p - k - 1]:
+                    break
+                out.setdefault(i - k, []).append(None); out.setdefault(j - 1 - k, []).append(p - k)
+    return out
+
+
+def _fit_scores(letters: str, reference: str) -> np.ndarray:
+    """Equal letters for every place the stretch could start."""
+    ref = np.frombuffer(reference.encode("latin-1", "replace"), dtype=np.uint8)
+    seen = np.frombuffer(letters.encode("latin-1", "replace"), dtype=np.uint8)
+    return np.array([int((ref[s:s + len(seen)] == seen).sum()) for s in range(len(ref) - len(seen) + 1)], dtype=int)
+
+
+def _place_runs(observed: str, reference: str, joined: list[bool], mapping: dict[int, int], whole: bool = True) -> tuple[dict[int, int], dict[int, list[int | None]]]:
+    """Without position labels: bonded residues stay side by side, and every equally good order-keeping placement is found.
+
+    When the best placement itself has differing letters, a place that fits only that many letters less well is listed too:
+    the construct is known to differ from the reference, and so small a lead does not decide between near-identical repeats.
+    A bonded stretch is moved as a whole only where most of its letters agree; a tag would otherwise drag it to a chance fit.
+    With ``whole`` false only the aligned blocks are placed, which can never match fewer letters than the alignment."""
+    units: list[tuple[int, int, np.ndarray]] = []
+    start = 0
+    for end in range(len(observed)):
+        if end + 1 < len(observed) and joined[end]:
+            continue
+        run = range(start, end + 1)
+        now = sum(i in mapping and reference[mapping[i] - 1] == observed[i] for i in run)
+        scores = _fit_scores(observed[start:end + 1], reference) if len(run) <= len(reference) else np.array([], dtype=int)
+        if whole and now and len(scores) and scores.max() >= max(now, LABEL_AGREEMENT * len(run)):
+            units.append((start, end, scores))
+        else:                                     # a tag, or a part this construct lacks: keep the aligned blocks
+            a = None
+            for i in run:
+                if i in mapping and a is None:
+                    a = i
+                if a is not None and (i + 1 not in mapping or i == end or mapping[i + 1] != mapping[i] + 1):
+                    units.append((a, i, _fit_scores(observed[a:i + 1], reference))); a = None
+        start = end + 1
+    if not units:
+        return mapping, {}
+    size, low = len(reference), -10 ** 9
+    ahead, best = [], np.zeros(size + 1, dtype=int)          # best[x]: everything so far, ending at or before x
+    for a, b, scores in units:
+        m = b - a + 1
+        total = np.full(size + 1, low)
+        total[m:] = scores + best[:size + 1 - m]
+        ahead.append(total); best = np.maximum.accumulate(total)
+    top = int(best[-1])
+    if top < 0:
+        return mapping, {}
+    after, reach = np.zeros(size + 1, dtype=int), []
+    for (a, b, scores), total in zip(reversed(units), reversed(ahead)):
+        m = b - a + 1                                          # after[x]: the best of all later stretches starting at or after x
+        reach.append((total + after)[m:])                      # by start: the best total with this stretch placed there
+        here = np.full(size + 1, low); here[:size + 1 - m] = scores + after[m:]
+        after = np.maximum.accumulate(here[::-1])[::-1]
+    reach.reverse()
+    new: dict[int, int] = {}
+    undecided: dict[int, list[int | None]] = {}
+    floor, left = 0, top
+    for n, ((a, b, scores), totals) in enumerate(zip(units, reach)):
+        m = b - a + 1
+        allowed = [int(s) for s in np.flatnonzero(totals == top) if s >= floor and _rest_fits(units, n, int(s), left, size)]
+        was = mapping[a] - 1 if a in mapping and all(mapping.get(i) == mapping[a] + i - a for i in range(a, b + 1)) else None
+        pick = was if was in allowed else allowed[0] if was is None else min(allowed, key=lambda s: abs(s - was))
+        left -= int(scores[pick]); floor = pick + m
+        near = [int(s) for s in np.flatnonzero(totals >= top - (m - int(scores[pick]))) if s != pick]
+        if was is not None and pick != was and was not in near:
+            near = sorted([*near, was])                        # never leave the aligned place without saying so
+        for i in range(a, b + 1):
+            new[i] = pick + 1 + i - a
+            if near:
+                undecided[i] = [s + 1 + i - a for s in near]
+    return new, undecided
+
+
+def _rest_fits(units: list, n: int, start: int, left: int, size: int) -> bool:
+    """Can the stretches after this one still reach the best total?"""
+    after = np.zeros(size + 1, dtype=int)
+    for a, b, scores in reversed(units[n + 1:]):
+        m = b - a + 1
+        here = np.full(size + 1, -10 ** 9); here[:size + 1 - m] = scores + after[m:]
+        after = np.maximum.accumulate(here[::-1])[::-1]
+    a, b, scores = units[n]
+    return int(scores[start]) + int(after[start + b - a + 1]) == left
+
+
+def place_on_reference(observed: str, reference: str | None, *, labels: list[int | None] | None = None,
+                       polymer: str | None = None, joined: list[bool] | None = None) -> tuple[dict[int, int], dict[str, Any], dict[int, list[int | None]]]:
+    """Reference position of every observed residue.
+
+    Letters alone cannot say on which side of a missing stretch a residue stands when the same letter is on both sides.
+    ``labels`` and ``polymer`` are the file's own positions and its whole sequence: that sequence is placed and each residue
+    read off by its label. Without them ``joined`` (is residue i bonded to i+1) keeps bonded residues together. The third
+    value lists residues that fit more than one place equally well; their position is one of several, not a finding."""
+    mapping, summary = _sequence_map(observed, reference)
+    if reference is None or not mapping:
+        return mapping, summary, {}
+    undecided: dict[int, list[int | None]] = {}
+    if polymer and labels and all(l and l <= len(polymer) for l in labels) \
+            and sum(polymer[l - 1] == o for l, o in zip(labels, observed)) >= LABEL_AGREEMENT * len(observed):
+        whole, _ = _sequence_map(polymer, reference)
+        loose = _slides(whole, polymer, reference)
+        new = {i: whole[l - 1] for i, l in enumerate(labels) if l - 1 in whole}
+        undecided = {i: loose[l - 1] for i, l in enumerate(labels) if l - 1 in loose}
+    elif joined is not None:
+        def matched(places: Mapping[int, int]) -> int:
+            return sum(reference[p - 1] == observed[i] for i, p in places.items())
+        new, undecided = _place_runs(observed, reference, joined, mapping)
+        if matched(new) < matched(mapping):       # a stretch without room must not push its neighbors away
+            new, undecided = _place_runs(observed, reference, joined, mapping, whole=False)
+        for i, others in _slides(new, observed, reference, joined).items():
+            undecided[i] = sorted({*undecided.get(i, []), *others}, key=lambda x: (x is None, x or 0))
+    else:
+        return mapping, summary, {}
+    if new != mapping:
+        mapping, summary = new, _summary(new, observed, reference)
+    return mapping, summary, undecided
+
+
+def _polymers(entities: Any, numbers: Any, monomers: Any) -> dict[str, str]:
+    """The whole sequence the file declares for each entity, one letter for each position."""
+    found: dict[str, dict[int, str]] = {}
+    for entity, number, monomer in zip(entities, numbers, monomers):
+        if str(number).isdigit():
+            name = str(monomer).strip().strip("'\"").upper()
+            found.setdefault(str(entity), {}).setdefault(int(number), AA3.get(MODIFIED_PARENTS.get(name, name), "X"))
+    return {e: "".join(row[n] for n in sorted(row)) for e, row in found.items() if sorted(row) == list(range(1, len(row) + 1))}
+
+
+def _place_chain(chain_id: str, amino: list[Any], observed: str, reference: str | None, identities: Mapping[Any, Mapping[str, Any]],
+                 polymers: Mapping[str, str]) -> tuple[dict[int, int], dict[str, Any], dict[int, list[int | None]]]:
+    rows = [identities.get((chain_id, int(r.id[1]), str(r.id[2]).strip()), {}) for r in amino]
+    entities = {str(x.get("entity_id", "")) for x in rows}
+    links = [_link(p, q) for p, q in zip(amino, amino[1:])]
+    return place_on_reference(observed, reference, labels=[x.get("label_seq_id") for x in rows],
+                              polymer=polymers.get(next(iter(entities))) if len(entities) == 1 else None,
+                              joined=[bool(x and not x[0]) for x in links] + [False])
 
 
 def protein_chain_ids(structure_path: str | Path, *, model_index: int = 0, file_name: str | None = None) -> list[str]:
@@ -584,20 +756,39 @@ def analyze(
         )
 
     chain_maps: dict[str, tuple[dict[int, int], dict[str, Any]]] = {}
+    undecided: dict[tuple[str, int], list[int | None]] = {}
+    declared = (gemmi_metadata["residue_identity"], gemmi_metadata.get("polymers", {}))
     if per_chain:
         # Opt-in: the reference is aligned to each protein chain on its own, so every
         # chain gets its own residue map and coverage figure. There is no single
         # whole-file coverage number in this mode.
         mapping = {}
         for chain_id, amino, observed in chain_entries:
-            chain_maps[chain_id] = _sequence_map(observed, reference_sequence) if amino else (
-                {}, {"state": "unevaluated", "detail": "no amino-acid residues in this chain"})
+            if amino:
+                placed, summary, open_ = _place_chain(chain_id, amino, observed, reference_sequence, *declared)
+                if open_:
+                    summary["undecided_residues"] = len(open_)
+                    undecided.update({(chain_id, i): others for i, others in open_.items()})
+                chain_maps[chain_id] = placed, summary
+            else:
+                chain_maps[chain_id] = {}, {"state": "unevaluated", "detail": "no amino-acid residues in this chain"}
         protein_chains = [cid for cid, amino, _ in chain_entries if amino]
         completeness = ({"state": "unevaluated", "detail": "no reference sequence supplied"} if reference_sequence is None
                         else {"state": "evaluated_per_chain", "protein_chains": protein_chains,
                               "detail": "one reference map per protein chain; see each chain summary's completeness"})
     else:
-        mapping, completeness = _sequence_map(observed_all, reference_sequence)
+        with_residues = [entry for entry in chain_entries if entry[1]]
+        if len(with_residues) == 1:
+            mapping, completeness, open_ = _place_chain(*with_residues[0], reference_sequence, *declared)
+            if open_:
+                completeness["undecided_residues"] = len(open_)
+                undecided.update({(with_residues[0][0], i): others for i, others in open_.items()})
+        else:
+            mapping, completeness = _sequence_map(observed_all, reference_sequence)
+    if undecided:
+        warnings.append(
+            f"{len(undecided)} residue(s) fit more than one place in the reference sequence about equally well; neither the file's "
+            "position labels nor its bonds can settle it, so the position given is one of several")
     for chain_id, amino, observed in chain_entries:
         missing_backbone = 0
         nonstandard = 0
@@ -627,6 +818,7 @@ def analyze(
                 "sequence_normalization": "explicit_modified_parent_v1" if residue.resname.upper() in MODIFIED_PARENTS else "unchanged",
                 "model_index": model_index,
                 "sequence_index": chain_maps[chain_id][0].get(local_index) if per_chain else mapping.get(global_index),
+                **({"sequence_index_alternatives": undecided[chain_id, local_index]} if (chain_id, local_index) in undecided else {}),
                 "missing_backbone_atoms": missing,
                 "altlocs": altlocs,
                 "mean_b_factor": round(float(np.mean(b_factors)), 6) if b_factors else None,

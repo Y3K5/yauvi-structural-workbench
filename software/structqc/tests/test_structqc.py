@@ -344,3 +344,124 @@ def test_a_report_that_names_nothing_is_imported_as_before_and_labeled(tmp_path)
 def test_a_report_for_a_file_that_names_no_entry_is_imported_with_a_warning(tmp_path):
     external, warned = _external(fixture(tmp_path), _report(tmp_path))
     assert external["state"] == "imported" and external["identity"]["state"] == "unverified" and len(warned) == 1
+
+
+def _gapped(tmp_path, labels=True, missing=range(12, 25)):
+    """A straight CA-N-C chain of MKTAYIAKQRGSGSLLDEWVNPQGSGSTTRHLIV with residues 12 to 24 missing. G is on both sides of the gap."""
+    seq = 'MKTAYIAKQRGSGSLLDEWVNPQGSGSTTRHLIV'
+    names = {'A': 'ALA', 'R': 'ARG', 'N': 'ASN', 'D': 'ASP', 'C': 'CYS', 'Q': 'GLN', 'E': 'GLU', 'G': 'GLY', 'H': 'HIS', 'I': 'ILE', 'L': 'LEU',
+             'K': 'LYS', 'M': 'MET', 'F': 'PHE', 'P': 'PRO', 'S': 'SER', 'T': 'THR', 'W': 'TRP', 'Y': 'TYR', 'V': 'VAL'}
+    rows, serial = [], 0
+    for n, letter in enumerate(seq, 1):
+        if n in missing:
+            continue
+        for atom, dx, element in (('N', 0.0, 'N'), ('CA', 1.2, 'C'), ('C', 2.4, 'C'), ('O', 2.4, 'O')):
+            serial += 1
+            x, y = n * 3.7 + dx, 1.2 if atom == 'O' else 0.0
+            rows.append((serial, atom, names[letter], n, x, y, element))
+    if not labels:
+        path = tmp_path / 'gap.pdb'
+        path.write_text(''.join(f'ATOM  {s:5d}  {a:<3s} {r} A{n:4d}    {x:8.3f}{y:8.3f}{0.0:8.3f}  1.00 10.00          {e:>2s}\n' for s, a, r, n, x, y, e in rows) + 'END\n')
+        return path, seq
+    path = tmp_path / 'gap.cif'
+    path.write_text('data_gap\n_entry.id gap\nloop_\n_entity.id\n_entity.type\n1 polymer\nloop_\n_entity_poly_seq.entity_id\n_entity_poly_seq.num\n_entity_poly_seq.mon_id\n'
+                    + ''.join(f'1 {n} {names[c]}\n' for n, c in enumerate(seq, 1))
+                    + 'loop_\n' + ''.join(f'_atom_site.{c}\n' for c in ('group_PDB', 'id', 'type_symbol', 'label_atom_id', 'label_alt_id', 'label_comp_id', 'label_asym_id', 'label_entity_id',
+                      'label_seq_id', 'pdbx_PDB_ins_code', 'Cartn_x', 'Cartn_y', 'Cartn_z', 'occupancy', 'B_iso_or_equiv', 'auth_seq_id', 'auth_asym_id', 'pdbx_PDB_model_num'))
+                    + ''.join(f'ATOM {s} {e} {a} . {r} A 1 {n} ? {x:.3f} {y:.3f} 0.000 1.00 10.00 {n} A 1\n' for s, a, r, n, x, y, e in rows))
+    return path, seq
+
+
+def _true_places():
+    return [n for n in range(1, 35) if not 12 <= n <= 24]
+
+
+def test_a_residue_beside_a_gap_sits_where_the_file_says(tmp_path):
+    path, seq = _gapped(tmp_path)
+    found = analyze(path, reference_sequence=seq, chain='A')
+    assert [r['sequence_index'] for r in found['residues']] == _true_places()
+    assert found['completeness']['mapped_residues'] == 21 and 'undecided_residues' not in found['completeness']
+    per = analyze(path, reference_sequence=seq, per_chain=True)
+    assert [r['sequence_index'] for r in per['residues']] == _true_places()
+
+
+def test_without_labels_bonded_residues_stay_together(tmp_path):
+    path, seq = _gapped(tmp_path, labels=False)
+    found = analyze(path, reference_sequence=seq, chain='A')
+    assert [r['sequence_index'] for r in found['residues']] == _true_places()
+    assert not any('sequence_index_alternatives' in r for r in found['residues'])
+
+
+def test_a_place_that_cannot_be_decided_is_marked():
+    from structqc.core import place_on_reference
+    reference = 'MKTAYIAKQRDESTLLDESTWVNPQHLIVCC'
+    observed = 'MKTAYIAKQR' + 'ST' + 'WVNPQHLIVCC'                       # ST stands at 13 and at 19
+    joined = [True] * 9 + [False] + [True] + [False] + [True] * 10 + [False]
+    places, _, open_ = place_on_reference(observed, reference, joined=joined)
+    assert {places[10], *open_[10]} == {13, 19} and {places[11], *open_[11]} == {14, 20} and set(open_) == {10, 11}
+
+
+def test_a_deletion_in_the_construct_marks_both_sides():
+    from structqc.core import place_on_reference
+    reference, polymer = 'MKTAYIAKQRGSLLDEWVNPGHHLIVCCMW', 'MKTAYIAKQRGHHLIVCCMW'
+    places, _, open_ = place_on_reference(polymer, reference, labels=list(range(1, 21)), polymer=polymer)
+    assert {places[10], *open_[10]} == {11, 21} and set(open_) == {10}
+
+
+def test_labels_decide_although_a_letter_differs():
+    from structqc.core import place_on_reference
+    unit = 'GELPEKSKLQEIYQELTRLKAAV'
+    polymer = unit * 2 + unit.replace('TRL', 'TEL')
+    observed = unit.replace('TRL', 'TEL')                              # fits the third repeat best; the file says the first
+    places, summary, _ = place_on_reference(observed, polymer, labels=list(range(1, 24)), polymer=polymer, joined=[True] * 22 + [False])
+    assert [places[i] for i in range(23)] == list(range(1, 24)) and summary['identity_fraction'] == round(22 / 23, 6)
+    nonsense, _, _ = place_on_reference('WVNPQHLIVC', 'MKTAYIAKQRWVNPQHLIVC', labels=list(range(1, 11)), polymer='MKTAYIAKQRWVNPQHLIVC', joined=[True] * 9 + [False])
+    assert nonsense[0] == 11                                           # labels that contradict the letters are not used
+
+
+def test_the_profile_places_the_first_residue_the_same_way(tmp_path):
+    from structqc.profile import profile_structure
+    import json
+    path, seq = _gapped(tmp_path, missing=[1, *range(3, 9)])          # K2 alone, then Q9 onward; K8 is the tempting wrong place
+    told = json.dumps(profile_structure(path, reference_sequence=seq, reference_id='x'))
+    assert '"first_mapped_reference_position": 2' in told
+
+
+def test_near_identical_repeats_are_not_settled_by_one_letter():
+    from structqc.core import place_on_reference
+    unit = 'GELPEKSKLQEIYQELTRLKAAV'
+    reference = unit * 2 + unit.replace('TRL', 'TEL')
+    observed = 'GELSEKSKLQEIYQELTELKAAV'                                # 22 of 23 letters in the third repeat, 21 in the others
+    places, _, open_ = place_on_reference(observed, reference, joined=[True] * 22 + [False])
+    assert {places[0], *open_[0]} == {1, 24, 47} and set(open_) == set(range(23))
+    exact, _, none = place_on_reference(unit.replace('TRL', 'TEL'), reference, joined=[True] * 22 + [False])
+    assert exact[0] == 47 and none == {}
+
+
+def test_an_undecided_place_is_marked_in_the_result(tmp_path):
+    path, seq = _gapped(tmp_path, labels=False, missing=[1, *range(3, 9)])  # K2 alone, then Q9 onward; K8 fits as well
+    found = analyze(path, reference_sequence=seq, chain='A')
+    marked = {r['auth_seq_id']: {r['sequence_index'], *r['sequence_index_alternatives']} for r in found['residues'] if 'sequence_index_alternatives' in r}
+    assert marked == {2: {2, 8}} and found['completeness']['undecided_residues'] == 1
+    assert any('more than one place' in w for w in found['warnings'])
+    per = analyze(path, reference_sequence=seq, per_chain=True)
+    assert [r['auth_seq_id'] for r in per['residues'] if 'sequence_index_alternatives' in r] == [2]
+
+
+# Short chains that fail when one safeguard is taken away. observed, reference, '-' = bonded to the next residue, true positions (0 = none)
+_CROWDED = [
+    ('GSHMWHTLGLFLDDRHVYINCNTVK', 'PNGYIRHAGVHWAWHTLGLFTRHVYINCNTVK', '---|------|-------------|', [0] * 4 + [*range(14, 21)] + [0] * 3 + [*range(22, 33)]),
+    ('GSHMDVLSTHFGSRQMKMTAPWCWFWNYYGKN', 'DVTRSFCVCLMNDSTHFGSRQMKMTAPWCWFWNYYGKN', '-----||------------------------|', [0] * 4 + [1, 2, 10] + [*range(14, 39)]),
+    ('FQMCDLYSLIYFDFRPIYPATTVANTF', 'FQMCDQYNWKPCLYSLIYFDIYPATTVANTF', '----|----------|----------|', [*range(1, 6)] + [*range(13, 21)] + [0] * 3 + [*range(21, 32)]),
+    ('MNHHHHHIYESNIIKGQRYTKDVNVSNTQHTQDAVT', 'RGIFHYHHTAWMVEYESNIIKGQRYTKNVSNTQHTQDAVT', '-----|-|---------------------------|', [0] * 6 + [7, 8] + [*range(15, 28)] + [0] * 2 + [*range(28, 41)]),
+]
+
+
+def test_a_stretch_without_room_does_not_push_the_protein_away():
+    from structqc.core import _sequence_map, place_on_reference
+    for observed, reference, bonds, true in _CROWDED:
+        places, _, open_ = place_on_reference(observed, reference, joined=[b == '-' for b in bonds])
+        matched = lambda found: sum(reference[p - 1] == observed[i] for i, p in found.items())
+        assert matched(places) >= matched(_sequence_map(observed, reference)[0])
+        silent = [i for i, p in enumerate(true) if p and places.get(i) != p and p not in open_.get(i, [])]
+        assert not silent, (observed, silent)

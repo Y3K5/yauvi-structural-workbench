@@ -81,6 +81,26 @@ code 2. The short and the long form of a PDB ID (`1omp`, `pdb_00001omp`) are the
 `--require-external-validation` still asks only whether a report was imported; read the state
 above to see how well it is matched. Nothing here authenticates the validator.
 
+## Where a residue stands in the reference sequence — 2026-12-20
+
+With a reference sequence, every residue gets a position in it (`sequence_index`). Letters alone
+cannot place a residue beside a missing stretch when the same letter stands on both sides.
+
+- mmCIF files with position labels: the file's whole declared sequence is placed on the reference
+  and each residue is read off by its label. The labels are used when at least 80% of the letters
+  agree with that sequence.
+- Other files: residues joined by a bond stay side by side, and each joined stretch is placed
+  where it fits best. The result never matches fewer letters than a plain alignment.
+- A residue that fits another place about equally well carries `sequence_index_alternatives`, the
+  other positions (`null` means no position at all). The chain summary counts them as
+  `undecided_residues`, and a warning says so. Treat such a position as one of several.
+- Known limits: beside a deletion, insertion or mutation a few residues can still be misplaced
+  without a mark, mostly in files without labels. Residues of an expression tag can be paired
+  with positions before the protein; their letters then differ.
+
+With no `--chain` and several protein chains, the chains are still laid end to end and placed by
+letters alone. Select one chain, or use `--per-chain`, when positions matter.
+
 ## Structure profile — 2026-11-28
 
 `structqc profile` writes `STRUCTURE_PROFILE.json`: what kind of structure file this is,

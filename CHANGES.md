@@ -5,6 +5,11 @@ development tree, recorded so the provenance of the published state is explicit.
 
 ## Unreleased
 
+- StructQC places a residue beside a missing stretch by the position labels in the file, or by
+  its bonds. Before, a repeated letter could put it on the wrong side of the gap without a
+  warning. A place that cannot be settled is now marked. No qualification record, threshold or
+  collection version changes.
+
 - StructQC refuses a validation report that names another PDB entry or declares another
   file checksum. Before, it imported the report of any protein without a word. Reports that
   cannot be confirmed are still imported, and now say so. No qualification record, threshold
