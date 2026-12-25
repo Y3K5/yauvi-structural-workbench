@@ -98,7 +98,10 @@ cannot place a residue beside a missing stretch when the same letter stands on b
   without a mark, mostly in files without labels.
 - Residues the file itself calls a tag, a linker, a cloning leftover, an added start residue or part of
   another protein get no position (`no_position_reason`), unless the reference really contains them.
-  Without such a note in the file, a tag residue can still be given a position.
+  Without such a note in the file, a tag residue can still be given a position. When the file's links to a
+  sequence database are missing, unreadable or incomplete, a warning says so and doubtful residues are
+  marked "or none". A linked part of another protein that is seen only in pieces under eight residues is
+  judged by a weaker rule.
 
 With no `--chain` and several protein chains, the chains are still laid end to end and placed by
 letters alone. Select one chain, or use `--per-chain`, when positions matter.

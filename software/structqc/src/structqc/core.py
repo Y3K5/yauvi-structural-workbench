@@ -28,6 +28,7 @@ AA3 = {
 }
 # Explicit sequence normalization only: raw chemical identity remains in every row.
 MODIFIED_PARENTS = {"MSE": "MET", "SEP": "SER", "TPO": "THR", "PTR": "TYR", "HYP": "PRO"}
+PYROGLUTAMATE = "QE"  # PCA forms from glutamine or glutamate at the start of a chain
 BACKBONE = {"N", "CA", "C", "O"}
 # Standard DNA/RNA residue names. Read as amino acids they would become "X" and be
 # counted as non-standard, so they are kept out of the protein sequence and counted
@@ -358,6 +359,12 @@ def _gemmi_metadata(path: Path) -> dict[str, Any]:
             )}
             polymers = _polymers(*(list(block.find_values(f"_entity_poly_seq.{name}")) for name in ("entity_id", "num", "mon_id")))
             notes = _file_notes(lambda name: list(block.find_values(name)))
+            for entity, number, monomer in zip(*(list(block.find_values(f"_entity_poly_seq.{name}")) for name in ("entity_id", "num", "mon_id"))):
+                name = gemmi.cif.as_string(monomer).strip().upper()
+                if entity in notes and number.isdigit() and name not in AA3 and name not in MODIFIED_PARENTS:
+                    letter = PYROGLUTAMATE if name == "PCA" else gemmi.find_tabulated_residue(name).one_letter_code.strip().upper()
+                    if letter and letter != "X":
+                        notes[entity].setdefault("parents", {})[int(number)] = letter
             count = max((len(values) for values in columns.values()), default=0)
             for index in range(count):
                 def value(name: str) -> str:
@@ -451,6 +458,10 @@ def _sequence_map(observed: str, reference: str | None) -> tuple[dict[int, int],
         for offset in range(min(re - rs, oe - os)):
             mapping[int(os + offset)] = int(rs + offset + 1)
     return mapping, _summary(mapping, observed, reference)
+ISLAND = 6  # a stretch this short, alone inside a gap, may stand there by chance
+
+
+EVEN_DIP = 3  # how many equal letters fewer a moving gap may pass through on its way to an equally good place
 
 
 LABEL_AGREEMENT = 0.8  # the file's labels are used when at least this share of the letters agrees
@@ -496,7 +507,66 @@ def _slides(mapping: Mapping[int, int], letters: str, reference: str, joined: li
                 if mapping.get(i - k) != p - k or not letters[j - 1 - k] == letters[i - k] == reference[p - k - 1]:
                     break
                 out.setdefault(i - k, []).append(None); out.setdefault(j - 1 - k, []).append(p - k)
+    for found in (_even_gaps(mapping, letters, reference, joined), _islands(mapping, letters, reference, joined)):
+        for n, others in found.items():
+            out.setdefault(n, []).extend(o for o in others if o not in out.get(n, []))
     return out
+
+
+def _islands(mapping: Mapping[int, int], letters: str, reference: str, joined: list[bool] | None = None) -> dict[int, list[int | None]]:
+    """One to six residues standing alone inside a gap of the reference. A few changed residues beside a missing part find a letter
+    or two there by chance, so the place directly after the left neighbor is offered too, and from there every equally good one."""
+    lines: list[list[int]] = []
+    for i in sorted(mapping):
+        if lines and i == lines[-1][-1] + 1 and mapping[i] == mapping[i - 1] + 1:
+            lines[-1].append(i)
+        else:
+            lines.append([i])
+    solid = [line for line in lines if len(line) > ISLAND]
+    out: dict[int, list[int | None]] = {}
+    for left, right in zip(solid, solid[1:]):
+        i, j = left[-1], right[0]
+        p, q, n = mapping[i], mapping[j], j - i - 1
+        if not 0 < n <= ISLAND or q - p - 1 <= n or "*" in letters[i + 1:j] or (joined is not None and not all(joined[i:j])):
+            continue
+        beside = {i + 1 + k: p + 1 + k for k in range(n)}
+        other = {**{r: at for r, at in mapping.items() if not i < r < j}, **beside}
+        for r, places in (*((r, [at]) for r, at in beside.items()), *_even_gaps(other, letters, reference, joined).items()):
+            out.setdefault(r, []).extend(places)
+    return {r: list(dict.fromkeys(o for o in others if o != mapping.get(r))) for r, others in out.items() if any(o != mapping.get(r) for o in others)}
+
+
+def _even_gaps(mapping: Mapping[int, int], letters: str, reference: str, joined: list[bool] | None = None) -> dict[int, list[int | None]]:
+    """The same question where letters differ: a gap that can stand in two places with the same number of equal letters.
+
+    The residues between the two places have both. An alignment shows one of them, and nothing in the letters prefers it."""
+    out: dict[int, list[int | None]] = {}
+    fits = lambda i, p: 0 < p <= len(reference) and letters[i] == reference[p - 1]
+    ordered = sorted(mapping)
+    for i, j in zip(ordered, ordered[1:]):
+        p, q = mapping[i], mapping[j]
+        if "*" in letters[i + 1:j] or (joined is not None and not all(joined[i:j])):
+            continue
+        for step, a, b, pa, pb in ((1, i, j, p, q), (-1, j, i, q, p)):       # residues from b on move toward a, then the mirror image
+            if j == i + 1 and q > p + 1:                 # the reference has residues this stretch lacks
+                even = 0
+                moved: list[tuple[int, int | None]] = []
+                while even > -EVEN_DIP and mapping.get(b + step * len(moved)) == pb + step * len(moved):
+                    r, new = b + step * len(moved), pa + step * (len(moved) + 1)
+                    even += fits(r, new) - fits(r, mapping[r]); moved.append((r, new))
+                    if even == 0:
+                        for r, new in moved:
+                            out.setdefault(r, []).append(new)
+            elif j > i + 1 and q == p + 1:               # this stretch has residues the reference lacks
+                even, n = 0, 0
+                while even > -EVEN_DIP and mapping.get(b + step * n) == pb + step * n:
+                    even += fits(a + step * (n + 1), pb + step * n) - fits(b + step * n, pb + step * n); n += 1
+                    if even == 0:
+                        for k in range(n):
+                            out.setdefault(a + step * (k + 1), []).append(pb + step * k)
+                        for k in range(max(0, n - (j - i - 1)), n):
+                            out.setdefault(b + step * k, []).append(None)
+    return {r: list(dict.fromkeys(o for o in others if o != mapping.get(r))) for r, others in out.items()}
 
 
 def _fit_scores(letters: str, reference: str) -> np.ndarray:
@@ -612,12 +682,20 @@ def _file_notes(rows: Any) -> dict[str, dict[str, Any]]:
             found = out.setdefault(entity, {"notes": {}, "parts": []})
             if part not in found["parts"]:
                 found["parts"].append(part)
-    for align, number, words in column("_struct_ref_seq_dif.align_id", "_struct_ref_seq_dif.seq_num", "_struct_ref_seq_dif.details"):
-        if align in entity_of and number.isdigit() and words.lower() in ADDED:
-            out.setdefault(entity_of[align], {"notes": {}, "parts": []})["notes"][int(number)] = words.lower()
-    for entity, found in out.items():
-        if entity in lost or None in lost:
-            found["unread"] = True
+    noted = list(column("_struct_ref_seq_dif.align_id", "_struct_ref_seq_dif.seq_num", "_struct_ref_seq_dif.details"))
+    strands = [clean(v) for v in rows("_struct_ref_seq_dif.pdbx_pdb_strand_id")]
+    of_strand = {s.strip(): e for e, all_ in column("_entity_poly.entity_id", "_entity_poly.pdbx_strand_id") for s in all_.split(",")}
+    for (align, number, words), strand in zip(noted, strands if len(strands) == len(noted) else [""] * len(noted)):
+        entity = entity_of.get(align) or of_strand.get(strand)
+        if align not in entity_of:                   # the note outlived its link; the chain still says whose it is
+            lost.add(entity)
+        if entity and number.isdigit() and words.lower() in ADDED:
+            out.setdefault(entity, {"notes": {}, "parts": []})["notes"][int(number)] = words.lower()
+    lost.update(e for _, e in linked.values() if e not in entity_of.values())      # named as linked, but without the link itself
+    if None in lost:                                 # it does not even say which protein the link belongs to
+        lost.update(e for e, in column("_entity_poly.entity_id"))
+    for entity in lost - {None}:
+        out.setdefault(entity, {"notes": {}, "parts": []})["unread"] = True
     return out
 
 
@@ -646,6 +724,9 @@ def _header_notes(text: str) -> dict[str, dict[str, Any]]:
         except (ValueError, IndexError):
             if line.startswith("DBREF") and len(line) > 12:
                 chain(line)["unread"] = True
+    for found in out.values():
+        if not found["parts"]:                   # each SEQADV line belongs to a link, and there is none
+            found["unread"] = True
     return out
 
 
@@ -674,6 +755,25 @@ def _clear_stretches(some: list[int], letters: str, reference: str) -> list[list
     return found
 
 
+def _stands_in(some: list[int], numbers: list[int | None], letters: str, reference: str, places: Mapping[int, int]) -> bool | None:
+    """Does the reference contain this part in one line? Each piece without a missing residue is judged on its own.
+    None: every piece is too short to tell."""
+    pieces: list[list[int]] = []
+    for i in some:
+        if pieces and i == pieces[-1][-1] + 1 and numbers[i] == (numbers[i - 1] or 0) + 1:
+            pieces[-1].append(i)
+        else:
+            pieces.append([i])
+    long = [piece for piece in pieces if len(piece) >= CLEAR_MATCH[2]]
+    if long:
+        return any(_clear_stretches(piece, letters, reference) for piece in long)
+    if len(pieces) != 1:
+        return None
+    piece = pieces[0]                                    # under 8 residues: all in one line, most letters equal
+    return all(i in places for i in piece) and len({places[i] - i for i in piece}) == 1 \
+        and 10 * sum(letters[i] == reference[places[i] - 1] for i in piece) >= 6 * len(piece)
+
+
 def _outdone(groups: Mapping[Any, list[int]], letters: str, reference: str) -> set[Any]:
     """Of several parts that want the same place in the reference, those that fit it clearly worse than another one."""
     if len(groups) < 2:
@@ -688,14 +788,15 @@ def _outdone(groups: Mapping[Any, list[int]], letters: str, reference: str) -> s
             and 2 * len(at & fit[b][1]) > len(at)}
 
 
-def _outside_reference(letters: str, reference: str, plain: Mapping[int, int], told: Mapping[str, Any] | None, numbers: list[Any]) -> dict[int, str]:
+def _outside_reference(letters: str, reference: str, plain: Mapping[int, int], told: Mapping[str, Any] | None, numbers: list[Any]) -> tuple[dict[int, str], set[int]]:
     """Residues that do not belong to the reference, with the file's words for them. ``numbers`` names each letter the way ``told`` does.
+    The second value holds the residues the file says nothing about, when its links are unreadable or do not cover the whole protein.
 
     A reference that is exactly this construct contains the added residues too, so then nothing is left out. A residue
     without a link to a database counts as added only where the links are complete. They are not when one could not be
     read, or when a stretch without a link clearly matches the reference: then the letters decide, as without notes."""
     if not told or reference == letters:
-        return {}
+        return {}, set()
     place = [n[0] if isinstance(n, tuple) else n for n in numbers]
     spans = [(name, [i for i, n in enumerate(place) if n is not None and first <= n <= last]) for name, first, last in told["parts"]]
     same = lambda idx: sum(i in plain and reference[plain[i] - 1] == letters[i] for i in idx) / len(idx) if idx else 0.0
@@ -712,6 +813,9 @@ def _outside_reference(letters: str, reference: str, plain: Mapping[int, int], t
     share: dict[str, float] = {name: max(same(idx) for other, idx in spans if other == name) for name, _ in spans}
     best = max([*share.values(), *(same(run) for run in clear)], default=0.0)
     foreign = {name for name, s in share.items() if name in worse or (best >= 0.5 and s < best / 2)}
+    fits = {name: _stands_in(groups[name], place, letters, reference, plain) for name in share}
+    if clear or True in fits.values():                   # scattered letters of a partner can add up to a high share in a long reference
+        foreign |= {name for name, there in fits.items() if there is False}
     why: dict[int, str] = {}
     unlinked = {i for name in worse if isinstance(name, int) for i in groups[name]} if told.get("unread") or clear else set(loose)
     for i, n in enumerate(numbers):
@@ -722,18 +826,50 @@ def _outside_reference(letters: str, reference: str, plain: Mapping[int, int], t
     for name, idx in spans:
         if name in foreign:
             why.update({i: f"part of another protein, {name}" for i in idx if not any(i in other for n, other in spans if n not in foreign)})
-    return why if len(why) < len(letters) else {}
+    # With complete links nothing is left here: a residue is linked, or it is counted as added.
+    silent = {i for i, n in enumerate(numbers) if i not in inside and i not in why and n not in told["notes"] and place[i] is not None}
+    return why if len(why) < len(letters) else {}, silent
 
 
-def _same_letter_beside(places: dict[int, int], letters: str, reference: str, out: Mapping[int, str], joined: list[bool] | None = None) -> dict[int, list[int | None]]:
+def _mark_unlinked(places: Mapping[int, int], undecided: dict[int, list[int | None]], letters: str, reference: str, silent: set[int],
+                   joined: list[bool] | None = None) -> None:
+    """The file is silent about these residues, so letters alone place them. Sure is only one that stands in line with a clear match;
+    any other may be a tag that found its letters by chance: it keeps its place, marked "or none"."""
+    width, need, least = CLEAR_MATCH
+    sure: set[int] = set()
+    line: list[int] = []
+    for i in [*sorted(places), None]:
+        if line and (i is None or i != line[-1] + 1 or places[i] != places[line[-1]] + 1 or (joined is not None and not joined[line[-1]])):
+            same = [letters[k] == reference[places[k] - 1] for k in line]
+            n = min(width, len(line))
+            if silent & set(line) and n >= least and any(sum(same[a:a + n]) >= (need if n == width else max(least, -(-6 * n // 10))) for a in range(len(line) - n + 1)):
+                top = total = first = 0
+                best = (0, 0)                                # the stretch with the most equal letters, less the differing ones
+                for k, equal in enumerate(same):
+                    if total <= 0:
+                        total, first = 0, k
+                    total += 1 if equal else -1
+                    if total > top:
+                        top, best = total, (first, k + 1)
+                sure.update(line[best[0]:best[1]])
+            line = []
+        if i is not None:
+            line.append(i)
+    for i in silent - sure:
+        if i in places and None not in undecided.get(i, []):
+            undecided[i] = [*undecided.get(i, []), None]
+
+
+def _same_letter_beside(places: dict[int, int], letters: str, reference: str, out: Mapping[int, str], joined: list[bool] | None = None,
+                        parents: Mapping[int, str] | None = None) -> dict[int, list[int | None]]:
     """An added residue next to the protein can have the very letter the reference has there. Nothing can tell the two apart:
-    it keeps that place, marked "or none"; a longer match counts as part of the reference."""
+    it keeps that place, marked "or none"; a longer match counts as part of the reference. ``parents`` has the letters of modified residues."""
     marked: dict[int, list[int | None]] = {}
     taken = set(places.values())
     for start in sorted(places):
         for step in (-1, 1):
             i, p, walk = start + step, places[start] + step, []
-            while i in out and i not in places and 0 < p <= len(reference) and p not in taken and letters[i] == reference[p - 1] \
+            while i in out and i not in places and 0 < p <= len(reference) and p not in taken and reference[p - 1] in (letters[i], *(parents or {}).get(i, "")) \
                     and (joined is None or joined[min(i, i - step)]):
                 walk.append((i, p)); i += step; p += step
             for i, p in walk:
@@ -796,21 +932,69 @@ def _hold_ends(places: dict[int, int], undecided: dict[int, list[int | None]], o
                     taken.discard(places[i]); taken.add(p); places[i] = p
 
 
+def _cut_off(places: dict[int, int], undecided: dict[int, list[int | None]], out: Mapping[int, str], letters: str, reference: str) -> None:
+    """One to three residues with added ones, or the end of the chain, on both sides. They may be the last of the protein, or as much an
+    addition as their neighbors: they are shown directly beside the protein, marked "or none"."""
+    own = [i for i in range(len(letters)) if i not in out]
+    runs: list[list[int]] = []
+    for i in own:
+        if runs and i == runs[-1][-1] + 1:
+            runs[-1].append(i)
+        else:
+            runs.append([i])
+    small = [run for run in runs if len(run) <= END_PIECE and len(run) < len(own)]
+    for run in small:
+        rest = [i for i in places if i not in {k for r in small for k in r}]
+        after, before = min((i for i in rest if i > run[-1]), default=None), max((i for i in rest if i < run[0]), default=None)
+        here = [places.get(i) for i in run]
+        if None in here or any(b != a + 1 for a, b in zip(here, here[1:])) or any(letters[i] != reference[p - 1] for i, p in zip(run, here)):
+            taken = {p for i, p in places.items() if i not in run}
+            beside = [[places[after] - len(run) + k for k in range(len(run))]] if after is not None else []
+            beside += [[places[before] + 1 + k for k in range(len(run))]] if before is not None else []
+            here = next((new for new in beside if all(0 < p <= len(reference) and p not in taken for p in new)), [])
+            # An earlier place whose letter fits stays listed, and stays shown when there is no room beside the protein (review of 2026-12-21).
+            kept = {i: [p for p in [places.get(i), *undecided.get(i, [])] if p is not None and letters[i] == reference[p - 1]] for i in run}
+            if not here:
+                for i in run:
+                    if kept[i]:
+                        places[i] = kept[i][0]
+                    else:
+                        places.pop(i, None); undecided.pop(i, None)
+            else:
+                for i, p in zip(run, here):
+                    places[i] = p; undecided[i] = [q for q in dict.fromkeys(kept[i]) if q != p]
+                    if not undecided[i]:
+                        del undecided[i]
+        for i in run:
+            if i in places and None not in undecided.get(i, []):
+                undecided[i] = [*undecided.get(i, []), None]
+
+
 def place_polymer(letters: str, reference: str, told: Mapping[str, Any] | None = None, numbers: list[int] | None = None) -> tuple[dict[int, int], dict[int, list[int | None]], dict[int, str]]:
     """Place the whole sequence a file declares. Returns the places, the undecided ones, and the residues that have none because of a note."""
+    return _place_polymer(letters, reference, told, numbers)[:3]
+
+
+def _place_polymer(letters: str, reference: str, told: Mapping[str, Any] | None, numbers: list[int] | None
+                   ) -> tuple[dict[int, int], dict[int, list[int | None]], dict[int, str], set[int]]:
+    """The same, and the residues that the file's links leave open."""
     plain, _ = _sequence_map(letters, reference)
-    why = _outside_reference(letters, reference, plain, told, numbers or list(range(1, len(letters) + 1)))
+    why, silent = _outside_reference(letters, reference, plain, told, numbers or list(range(1, len(letters) + 1)))
     if not why:
         loose = _slides(plain, letters, reference)
         _carry_on(plain, loose, len(reference))
-        return plain, loose, {}
+        _mark_unlinked(plain, loose, letters, reference, silent)
+        return plain, loose, {}, silent
     hidden = "".join("*" if i in why else x for i, x in enumerate(letters))      # a letter that matches nothing
     places = {i: p for i, p in _sequence_map(hidden, reference)[0].items() if i not in why}
     undecided = _slides(places, hidden, reference)
     _carry_on(places, undecided, len(reference))
     _hold_ends(places, undecided, why, len(reference))
-    undecided.update(_same_letter_beside(places, letters, reference, why))
-    return places, undecided, {i: w for i, w in why.items() if i not in places}
+    _cut_off(places, undecided, why, letters, reference)
+    parents = (told or {}).get("parents", {})
+    undecided.update(_same_letter_beside(places, letters, reference, why, None, {i: parents[n] for i, n in enumerate(numbers or range(1, len(letters) + 1)) if n in parents}))
+    _mark_unlinked(places, undecided, letters, reference, silent)
+    return places, undecided, {i: w for i, w in why.items() if i not in places}, silent
 
 
 def _place_observed(observed: str, reference: str, joined: list[bool]) -> tuple[dict[int, int], dict[int, list[int | None]]]:
@@ -833,30 +1017,35 @@ def _place(observed: str, reference: str | None, labels: list[int | None] | None
     if reference is None or not mapping:
         return mapping, summary, {}, {}
     why: dict[int, str] = {}
+    silent: set[int] = set()
     if polymer and labels and all(l and l <= len(polymer) for l in labels) \
             and sum(polymer[l - 1] == o for l, o in zip(labels, observed)) >= LABEL_AGREEMENT * len(observed):
-        whole, loose, none = place_polymer(polymer, reference, told)
+        whole, loose, none, silent = _place_polymer(polymer, reference, told, None)
         new = {i: whole[l - 1] for i, l in enumerate(labels) if l - 1 in whole}
         undecided = {i: loose[l - 1] for i, l in enumerate(labels) if l - 1 in loose}
         why = {i: none[l - 1] for i, l in enumerate(labels) if l - 1 in none}
     elif joined is not None:
-        why = _outside_reference(observed, reference, mapping, told, numbers or labels or []) if told and (numbers or labels) else {}
+        why, silent = _outside_reference(observed, reference, mapping, told, numbers or labels or []) if told and (numbers or labels) else ({}, set())
         if why:
             own = [i for i in range(len(observed)) if i not in why]
             places, open_ = _place_observed("".join(observed[i] for i in own), reference,
                                             [joined[i] and i + 1 not in why for i in own])
             new, undecided = {own[i]: p for i, p in places.items()}, {own[i]: o for i, o in open_.items()}
             _hold_ends(new, undecided, why, len(reference), joined)
+            _cut_off(new, undecided, why, observed, reference)
             undecided.update(_same_letter_beside(new, observed, reference, why, joined))
             why = {i: w for i, w in why.items() if i not in new}
         else:
             new, undecided = _place_observed(observed, reference, joined)
+        _mark_unlinked(new, undecided, observed, reference, silent, joined)
     else:
         return mapping, summary, {}, {}
     if new != mapping:
         mapping, summary = new, _summary(new, observed, reference)
     if why:
         summary["left_out_residues"] = len(why)
+    if silent:
+        summary["sequence_links"] = "unreadable" if (told or {}).get("unread") else "incomplete"
     return mapping, summary, undecided, why
 
 
@@ -1060,6 +1249,12 @@ def analyze(
         warnings.append(
             f"{len(undecided)} residue(s) fit more than one place in the reference sequence about equally well; neither the file's "
             "position labels nor its bonds can settle it, so the position given is one of several")
+    links = {s.get("sequence_links") for s in (completeness, *(s for _, s in chain_maps.values()))} - {None}
+    if links:
+        warnings.append(
+            ("a link from this file to a sequence database is missing or cannot be read" if "unreadable" in links
+             else "the file links only a part of this protein to a sequence database")
+            + "; where the file says nothing, letters alone decide the position, and a residue that may not belong to the protein is marked \"or none\"")
     if left_out:
         kinds = sorted(set(left_out.values()))
         warnings.append(

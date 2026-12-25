@@ -5,6 +5,11 @@ development tree, recorded so the provenance of the published state is explicit.
 
 ## Unreleased
 
+- StructQC gives no reference position to a fused partner whose letters only match when scattered over
+  the reference. It shows both places where two fit equally well, marks leftover residues at a chain
+  end, no longer overlooks a chemically changed first residue, and says when a file's sequence links
+  are damaged. No benchmark record, gate or expected value changes.
+
 - StructQC gives no reference position to residues that the file itself calls a tag, a linker, a
   cloning leftover or part of another protein, unless the reference contains them. Before, letters
   alone could place them anywhere. Qualification v2 moves to
