@@ -439,10 +439,10 @@ def test_near_identical_repeats_are_not_settled_by_one_letter():
 
 
 def test_an_undecided_place_is_marked_in_the_result(tmp_path):
-    path, seq = _gapped(tmp_path, labels=False, missing=[1, *range(3, 9)])  # K2 alone, then Q9 onward; K8 fits as well
+    path, seq = _gapped(tmp_path, labels=False, missing=[1, *range(3, 9)])  # K2 alone, then Q9 onward; K8 fits as well, and one cut-off letter may not belong at all
     found = analyze(path, reference_sequence=seq, chain='A')
     marked = {r['auth_seq_id']: {r['sequence_index'], *r['sequence_index_alternatives']} for r in found['residues'] if 'sequence_index_alternatives' in r}
-    assert marked == {2: {2, 8}} and found['completeness']['undecided_residues'] == 1
+    assert marked == {2: {2, 8, None}} and found['completeness']['undecided_residues'] == 1
     assert any('more than one place' in w for w in found['warnings'])
     per = analyze(path, reference_sequence=seq, per_chain=True)
     assert [r['auth_seq_id'] for r in per['residues'] if 'sequence_index_alternatives' in r] == [2]

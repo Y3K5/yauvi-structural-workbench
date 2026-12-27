@@ -655,6 +655,8 @@ ADDED = ("expression tag", "his tag", "linker", "cloning artifact", "initiating 
 CLEAR_MATCH = (20, 12, 8)  # of 20 residues in a row 12 have the reference's letters, side by side; a shorter stretch needs 60% and at least 8
 CLEARLY_BETTER = 0.15  # one part of a fusion fits the reference better than another when its share of equal letters is this much higher
 END_PIECE = 3  # this many residues or fewer, next to an added one, may have found their letters elsewhere by chance
+SAME_PROTEIN = 0.8  # the reference is this protein, and not only a relative, when at least this share of the clearly placed letters agrees
+KNOWN_LETTERS = frozenset("ACDEFGHIKLMNPQRSTVWYUO")
 WHOLE_MATCH = 4  # an added stretch this long that matches letter by letter is taken to be in the reference after all
 
 
@@ -970,6 +972,148 @@ def _cut_off(places: dict[int, int], undecided: dict[int, list[int | None]], out
                 undecided[i] = [*undecided.get(i, []), None]
 
 
+def _linked(told: Mapping[str, Any] | None, numbers: list[Any]) -> set[int]:
+    """Residues the file links to a natural sequence. A link to the entry itself ("PDB ...") says nothing about nature."""
+    spans = [(first, last) for name, first, last in (told or {}).get("parts", ()) if not name.startswith("PDB ")]
+    place = [n[0] if isinstance(n, tuple) else n for n in numbers]
+    return {i for i, n in enumerate(place) if n is not None and any(first <= n <= last for first, last in spans)}
+
+
+def _lines(places: Mapping[int, int], joined: list[bool] | None = None) -> list[list[int]]:
+    """The placed residues, cut wherever the chain or the reference skips one. ``joined`` (seen residues only) also cuts at a break in the chain."""
+    lines: list[list[int]] = []
+    for i in sorted(places):
+        if lines and i == lines[-1][-1] + 1 and places[i] == places[i - 1] + 1 and (joined is None or joined[i - 1]):
+            lines[-1].append(i)
+        else:
+            lines.append([i])
+    return lines
+
+
+def _unlike(line: list[int], places: Mapping[int, int], letters: str, reference: str) -> int:
+    """How many residues at the start of ``line`` look like a tag: at most one in four of the known letters is equal, and then the protein begins.
+
+    An unknown letter on either side is neither equal nor different."""
+    least = CLEAR_MATCH[2]
+    pairs = [(letters[i], reference[places[i] - 1]) for i in line]
+    known, fits = [a in KNOWN_LETTERS and b in KNOWN_LETTERS for a, b in pairs], [a == b for a, b in pairs]
+    body = next((k for k in range(len(line) - least + 1) if fits[k] and 2 * sum(fits[k:k + least]) >= least), 0)
+    return max((k + 1 for k in range(body) if known[k] and not fits[k] and 4 * sum(fits[:k + 1]) <= sum(known[:k + 1])), default=0)
+
+
+def _sure_lines(places: Mapping[int, int], letters: str, reference: str, joined: list[bool] | None = None) -> list[list[int]]:
+    """The stretches that clearly are the protein: at least four equal letters with at most one different, or 60% of a longer one.
+
+    None at all when they differ from the reference as a mere relative does; then a differing end means nothing either.
+    An end that looks like a tag is left out of the count, or a long tag would make its own protein look like a relative."""
+    equal = lambda line: sum(letters[i] == reference[places[i] - 1] for i in line)
+    def body(line: list[int]) -> list[int]:
+        head, tail = _unlike(line, places, letters, reference), _unlike(line[::-1], places, letters, reference)
+        return line[head:len(line) - tail]
+    lines = _lines(places, joined)
+    bodies = {line[0]: body(line) for line in lines}
+    sure = [line for line in lines if equal(b := bodies[line[0]]) >= WHOLE_MATCH and (len(b) - equal(b) <= 1 or len(b) > ISLAND and 10 * equal(b) >= 6 * len(b))]
+    if sum(map(len, sure)) < CLEAR_MATCH[0]:
+        return []
+    span = [i for i in places if bodies[sure[0][0]][0] <= i <= bodies[sure[-1][0]][-1]]            # with the poorer stretches between them
+    return sure if equal(span) >= SAME_PROTEIN * len(span) else []
+
+
+def _beside(piece: list[int], start: int, step: int, letters: str, reference: str) -> dict[int, int]:
+    """Places for ``piece`` directly beside position ``start``, going outward by ``step``; one gap where it clearly helps (scores as in _sequence_map)."""
+    fit = lambda new: sum(2 if letters[i] == reference[p - 1] else -1 for i, p in new.items())
+    inside = lambda new: {i: p for i, p in new.items() if 0 < p <= len(reference)}
+    best = inside({i: start + step * (k + 1) for k, i in enumerate(piece)}); top = plain = fit(best)
+    for gap in (1, 2, 3):
+        for cut in range(len(piece)):
+            for new in ({i: start + step * (k + 1 + (gap if k >= cut else 0)) for k, i in enumerate(piece)},       # the reference has more
+                        {i: start + step * (k + 1 - (gap if k >= cut else 0)) for k, i in enumerate(piece) if not cut <= k < cut + gap}):
+                new = inside(new); score = fit(new) - 5 - 0.5 * (gap - 1)
+                if score > max(top, plain + 3):              # at least one letter better than without a gap
+                    best, top = new, score
+    return best
+
+
+def _draw_in(places: dict[int, int], undecided: dict[int, list[int | None]], out: Mapping[int, str], letters: str, reference: str, linked: set[int]) -> None:
+    """The residues at an end that stand away from the rest, in stretches too short to mean anything: show them directly beside the rest.
+
+    One or two equal letters are found by chance somewhere in a long reference. The far place stays listed.
+    A stretch with four equal letters or more, and at most one different, stays where it is."""
+    held = _sure_lines(places, letters, reference)
+    fixed = {i for line in held for i in line}
+    for line in held:
+        for step, first in ((-1, line[0]), (1, line[-1])):   # step leads outward
+            piece, i = [], first + step
+            while 0 <= i < len(letters) and i not in fixed and i not in out:
+                piece.append(i); i += step
+            near = next((k for k in piece if k in places), None)
+            if i in fixed or near is None or len(piece) > CLEAR_MATCH[0] or abs(places[near] - places[first]) <= abs(near - first):
+                continue                                     # between two sure stretches, a whole domain, or not away from the rest
+            new = _beside(piece, places[first], step, letters, reference)
+            if set(new.values()) & {p for k, p in places.items() if k not in piece}:
+                continue
+            joins = next((n for n, k in enumerate(piece) if new.get(k) != places[first] + step * (n + 1) or letters[k] != reference[new[k] - 1]), len(piece))
+            for n, k in enumerate(piece):                    # the first ``joins`` carry the protein on, letter by letter
+                old, p, before = places.pop(k, None), new.get(k), undecided.pop(k, [])
+                others = [q for q in dict.fromkeys([old, *before]) if q is not None and q != p]
+                if p is None:                                # the one or few that the better fit skips, or no room
+                    if others:
+                        undecided[k] = others
+                    continue
+                places[k] = p
+                none = [None] if n >= joins and (k not in linked or old is None or None in before) else []
+                if others or none:
+                    undecided[k] = [*others, *none]
+            if len(new) < len(piece):                        # which one is skipped can be a tie
+                for k, more in _slides(places, letters, reference).items():
+                    if (k in piece or abs(k - first) <= len(piece)) and set(more) - set(undecided.get(k, [])):
+                        undecided[k] = [*undecided.get(k, []), *(q for q in more if q not in undecided.get(k, []))]
+
+
+def _doubt_ends(places: Mapping[int, int], undecided: dict[int, list[int | None]], letters: str, reference: str, linked: set[int], joined: list[bool] | None = None,
+                out: Mapping[int, str] | None = None) -> None:
+    """An end whose letters mostly differ from a protein that otherwise agrees looks like a tag. Unless the file links it to a
+    natural sequence, it keeps its place, marked "or none". The same holds for short pieces that stand apart from the first
+    clear stretch. Among seen residues only (``joined`` given) such a gap is ordinary, so a piece that clearly fits stays unmarked.
+    A link does not help where such residues, neighbors along the chain, have four misfits or more between them: it then leads to
+    another form of the sequence than the one given. A different letter or a residue without a place is one misfit, a jump
+    from such a residue to its bonded next neighbor two (so the jump from the protein into its last piece is not counted). A piece
+    with six equal letters and at most one other, unknown letters included, stays trusted. ``out`` are the residues left out
+    because of a note."""
+    same = lambda i: letters[i] == reference[places[i] - 1]
+    sure = _sure_lines(places, letters, reference, joined)
+    clear = [line for line in sure if sum(map(same, line)) >= CLEAR_MATCH[2]]
+    if not clear:
+        return
+    doubt: set[int] = set()
+    for line in _lines(places, joined):                      # a long half-equal stretch is a variable part of the protein, not a tag
+        if (line[0] < clear[0][0] or line[-1] > clear[-1][-1]) and (len(line) <= CLEAR_MATCH[0] or 10 * sum(map(same, line)) < 4 * len(line)) \
+                and (joined is None or line not in sure):
+            doubt.update(line)
+    first, last = min(places), max(places)
+    for line, outside in ((clear[0], range(first, clear[0][0])), (clear[-1][::-1], range(clear[-1][-1] + 1, last + 1))):
+        if any(i in places and i not in doubt for i in outside):
+            continue                                         # the protein goes on beyond this stretch
+        doubt.update(line[:_unlike(line, places, letters, reference)])
+    trusted = doubt & linked
+    pieces = _lines({i: places[i] for i in trusted}, joined)
+    plainly = {i for line in pieces if (n := sum(map(same, line))) >= ISLAND and len(line) - n <= 1 for i in line}
+    loose = trusted | {i for i in linked if i not in places and i not in (out or {})}
+    for i in sorted(loose):
+        if i - 1 not in loose:                               # each run of such residues is judged as a whole
+            run = [i]
+            while run[-1] + 1 in loose:
+                run.append(run[-1] + 1)
+            known = [k for k in run if letters[k] in KNOWN_LETTERS and (k not in places or reference[places[k] - 1] in KNOWN_LETTERS)]
+            fits = sum(k in places and same(k) for k in known)
+            jumps = sum(k in places and k + 1 in places and places[k + 1] != places[k] + 1 and (joined is None or joined[k]) for k in run)
+            if len(known) - fits + 2 * jumps >= WHOLE_MATCH:
+                trusted -= set(run) - plainly
+    for i in doubt - trusted:
+        if None not in undecided.get(i, []):
+            undecided[i] = [*undecided.get(i, []), None]
+
+
 def place_polymer(letters: str, reference: str, told: Mapping[str, Any] | None = None, numbers: list[int] | None = None) -> tuple[dict[int, int], dict[int, list[int | None]], dict[int, str]]:
     """Place the whole sequence a file declares. Returns the places, the undecided ones, and the residues that have none because of a note."""
     return _place_polymer(letters, reference, told, numbers)[:3]
@@ -983,7 +1127,15 @@ def _place_polymer(letters: str, reference: str, told: Mapping[str, Any] | None,
     if not why:
         loose = _slides(plain, letters, reference)
         _carry_on(plain, loose, len(reference))
+        linked = _linked(told, numbers or list(range(1, len(letters) + 1)))
+        early, marked = dict(plain), dict(loose)
+        _mark_unlinked(early, marked, letters, reference, silent)
+        _draw_in(plain, loose, {}, letters, reference, linked)
+        _doubt_ends(plain, loose, letters, reference, linked)
         _mark_unlinked(plain, loose, letters, reference, silent)
+        for i, others in marked.items():                     # a longer neighbor does not make a residue that stayed any surer
+            if None in others and i in plain and early.get(i) == plain[i] and None not in loose.get(i, []):
+                loose[i] = [*loose.get(i, []), None]
         return plain, loose, {}, silent
     hidden = "".join("*" if i in why else x for i, x in enumerate(letters))      # a letter that matches nothing
     places = {i: p for i, p in _sequence_map(hidden, reference)[0].items() if i not in why}
@@ -991,8 +1143,16 @@ def _place_polymer(letters: str, reference: str, told: Mapping[str, Any] | None,
     _carry_on(places, undecided, len(reference))
     _hold_ends(places, undecided, why, len(reference))
     _cut_off(places, undecided, why, letters, reference)
-    parents = (told or {}).get("parents", {})
-    undecided.update(_same_letter_beside(places, letters, reference, why, None, {i: parents[n] for i, n in enumerate(numbers or range(1, len(letters) + 1)) if n in parents}))
+    linked = _linked(told, numbers or list(range(1, len(letters) + 1)))
+    parents = {i: p for i, n in enumerate(numbers or range(1, len(letters) + 1)) if (p := (told or {}).get("parents", {}).get(n))}
+    early = dict(places)
+    _same_letter_beside(early, letters, reference, why, None, parents)
+    _draw_in(places, undecided, why, letters, reference, linked)
+    _doubt_ends(places, undecided, letters, reference, linked, None, why)
+    undecided.update(_same_letter_beside(places, letters, reference, why, None, parents))
+    for i in set(why) & set(places):                         # the file calls it added; it has this place only because the end was drawn in
+        if early.get(i) != places[i] and None not in undecided.get(i, []):
+            undecided[i] = [*undecided.get(i, []), None]
     _mark_unlinked(places, undecided, letters, reference, silent)
     return places, undecided, {i: w for i, w in why.items() if i not in places}, silent
 
@@ -1037,6 +1197,8 @@ def _place(observed: str, reference: str | None, labels: list[int | None] | None
             why = {i: w for i, w in why.items() if i not in new}
         else:
             new, undecided = _place_observed(observed, reference, joined)
+        if new:
+            _doubt_ends(new, undecided, observed, reference, _linked(told, numbers or labels or [None] * len(observed)), joined, why)
         _mark_unlinked(new, undecided, observed, reference, silent, joined)
     else:
         return mapping, summary, {}, {}
